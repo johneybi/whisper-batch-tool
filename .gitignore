@@ -32,3 +32,8 @@ __pycache__/
 *.py[cod]
 Thumbs.db
 .DS_Store
+
+venv/
+.venv/
+.release-venv/
+desktop/python/__pycache__/
