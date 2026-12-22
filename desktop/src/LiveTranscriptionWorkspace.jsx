@@ -1,15 +1,29 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, Clock3, Copy, Loader2, Play, Radio, RefreshCw, Square, Trash2, Wifi } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, ArrowRight, CalendarClock, Check, ChevronDown, ChevronRight, Copy, Info, ListFilter, Loader2, Play, Plus, Radio, RefreshCw, Rss, Search, Square, Trash2 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { copyText } from "./clipboard";
+import { buildTranscriptBlocks, copyTextForRun, splitTranscriptForCopy, transcriptTimeLabel } from "./liveTranscriptFormatting";
+import { ACTIVE_RUN_STATES, isEmptyFailedRun, visibleLiveRuns } from "./liveRunList";
+import { ChannelAutomationPanel } from "./ChannelAutomationPanel";
+import radioImage from "../electron/splash/SOROK-Radio-Blue.png";
+import typewriterImage from "../electron/splash/SOROK-Typewriter-Blue.png";
+import "./liveWorkspace.css";
 
-const ACTIVE_STATES = new Set(["queued", "probing", "capturing", "transcribing", "draining", "reconnecting", "stopping"]);
+const ACTIVE_STATES = ACTIVE_RUN_STATES;
 const TERMINAL_STATES = new Set(["completed", "failed", "stopped"]);
+const WORKSPACE_TABS = [
+  { id: "live", label: "실시간 작업 현황", Icon: Radio },
+  { id: "schedules", label: "예약 목록", Icon: CalendarClock },
+  { id: "channels", label: "채널 자동 전사", Icon: Rss }
+];
+const HISTORY_DATE = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "long" });
+const SCHEDULE_DATE = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "short" });
+const SCHEDULE_TIME = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const SCHEDULE_STATUS = { running: "전사 중", pending: "예약 대기", completed: "완료", cancelled: "취소", failed: "실패" };
+const RECORDING_LIMITS = [30, 60, 90, 120, 0];
 
 function durationLabel(seconds) {
   const safe = Math.max(0, Number(seconds) || 0);
@@ -20,105 +34,59 @@ function durationLabel(seconds) {
 }
 
 function statusLabel(run) {
-  return run.message || {
+  return {
     queued: "대기 중",
-    probing: "방송 확인 중",
+    probing: run.source_type === "windows_app" ? "앱 확인 중" : "방송 확인 중",
     capturing: "캡처 중",
     transcribing: "전사 중",
     reconnecting: "재연결 중",
+    draining: "마지막 전사 처리 중",
+    stopping: "중지 중",
     completed: "완료",
     failed: "실패",
     stopped: "중지됨"
-  }[run.status] || run.status;
+  }[run.status] || run.message || run.status;
 }
 
 function statusHint(run) {
+  if (run.source_type === "windows_app") {
+    if (["failed", "interrupted", "stopped"].includes(run.status) || run.transcribe === false) return run.message;
+    if (run.status === "probing") return "선택한 앱과 오디오 캡처를 확인하고 있습니다.";
+  }
   if (run.transcript) return "전사문이 들어오고 있습니다. 아래 창에서 내용을 확인하세요.";
   if (run.status === "capturing") return "오디오를 모으는 중입니다. 첫 청크 수집 후 전사문이 표시됩니다.";
-  if (run.status === "transcribing") return "수집한 오디오를 Whisper가 전사하고 있습니다.";
+  if (run.status === "transcribing") return "전사 엔진이 수집한 오디오를 처리하고 있습니다.";
   if (run.status === "probing") return "YouTube 방송 상태와 오디오 소스를 확인하고 있습니다.";
   if (run.status === "queued") return "다른 전사 작업이 끝날 때까지 대기 중입니다.";
   if (run.status === "reconnecting") return "방송 연결을 다시 시도하고 있습니다.";
-  return statusLabel(run);
+  return run.message || statusLabel(run);
 }
 
-function timestampToSeconds(value) {
-  const parts = String(value || "").split(":").map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return 0;
-  return (parts[0] * 3600) + (parts[1] * 60) + parts[2];
-}
-
-function transcriptTimeLabel(seconds) {
-  const safe = Math.max(0, Math.floor(seconds || 0));
-  const minutes = Math.floor(safe / 60);
-  const remaining = safe % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remaining).padStart(2, "0")}`;
-}
-
-function buildTranscriptBlocks(transcript) {
-  const blocks = [];
-  let current = null;
-  let lastTimestampMinute = -1;
-
-  String(transcript || "").split("\n").forEach((line, index) => {
-    const matched = line.match(/^\[(\d{2}:\d{2}:\d{2})\s*-\s*(\d{2}:\d{2}:\d{2})\]\s*(.+)$/);
-    if (!matched) return;
-    const startSeconds = timestampToSeconds(matched[1]);
-    const endSeconds = timestampToSeconds(matched[2]);
-    const text = matched[3].trim();
-    if (!text) return;
-    const minute = Math.floor(startSeconds / 60);
-    const needsNewBlock = !current || minute !== current.minute || (current.text.length + text.length > 140);
-    if (needsNewBlock) {
-      current = {
-        id: `${startSeconds}-${index}`,
-        startSeconds,
-        endSeconds,
-        minute,
-        showTimestamp: minute !== lastTimestampMinute,
-        text
-      };
-      blocks.push(current);
-      lastTimestampMinute = minute;
-      return;
+function historyGroups(runs) {
+  const groups = [];
+  for (const run of runs) {
+    const date = run.created_at ? new Date(run.created_at) : null;
+    const validDate = date && Number.isFinite(date.getTime());
+    const key = validDate ? date.toDateString() : "unknown";
+    if (groups.at(-1)?.key !== key) {
+      groups.push({ key, label: validDate ? HISTORY_DATE.format(date) : "날짜 정보 없음", runs: [] });
     }
-    current.text = `${current.text} ${text}`;
-    current.endSeconds = endSeconds;
-  });
-
-  return blocks;
-}
-function copyTextForRun(run) {
-  const body = buildTranscriptBlocks(run.transcript).map((block) => block.text).join("\n\n") || String(run.transcript || "").trim();
-  return [run.title || "YouTube live", body].filter(Boolean).join("\n\n");
-}
-
-async function copyText(value) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
+    groups.at(-1).runs.push(run);
   }
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  if (!copied) throw new Error("클립보드에 복사하지 못했습니다.");
+  return groups;
 }
-function formatScheduleTime(isoString) {
-  if (!isoString) return "-";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("ko-KR", {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).format(date);
+
+function runPreview(run) {
+  const text = String(run.transcript || "").trimEnd();
+  const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+  return lastLine.replace(/^\[\d{2}:\d{2}:\d{2}\s*-\s*\d{2}:\d{2}:\d{2}\]\s*/, "") || statusHint(run);
+}
+
+function runTone(run) {
+  if (run.status === "failed") return "error";
+  if (run.status === "reconnecting" || run.status === "interrupted") return "warning";
+  if (["queued", "probing"].includes(run.status)) return "pending";
+  return ACTIVE_STATES.has(run.status) ? "live" : "neutral";
 }
 
 function getDefaultScheduledDateTime() {
@@ -133,6 +101,7 @@ function getDefaultScheduledDateTime() {
     time: `${hours}:${minutes}`
   };
 }
+
 function updatedAtLabel(value) {
   if (!value) return "-";
   const date = new Date(value);
@@ -140,9 +109,22 @@ function updatedAtLabel(value) {
   return new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(date);
 }
 
-export function LiveTranscriptionWorkspace({ api, onLog }) {
+function appInputKey(item) {
+  return `${item.pid}:${item.process_started}:${item.window_id}`;
+}
+
+export function LiveTranscriptionWorkspace({
+  api, onLog, onOpenSettings, onOpenLog,
+  liveDefaults: { chunkSeconds: defaultChunkSeconds = 10, startFromBeginning: defaultStartFromBeginning = true, maxMinutes: defaultMaxMinutes = 60 } = {}
+}) {
   const [service, setService] = useState({ ready: false, running: false, loading: true, detail: "실시간 엔진 시작 중..." });
+  const [engineRevision, setEngineRevision] = useState(0);
+  useEffect(() => api.onLiveEngineChanged?.(() => setEngineRevision(value => value + 1)), [api]);
   const [runs, setRuns] = useState([]);
+  const [showEmptyFailures, setShowEmptyFailures] = useState(false);
+  const [visibleRunLimit, setVisibleRunLimit] = useState(50);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [scheduleFilter, setScheduleFilter] = useState("all");
   const [schedules, setSchedules] = useState([]);
   const [activeTab, setActiveTab] = useState("live");
 
@@ -151,13 +133,37 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   const defaultDt = useMemo(() => getDefaultScheduledDateTime(), []);
   const [scheduledDate, setScheduledDate] = useState(defaultDt.date);
   const [scheduledTime, setScheduledTime] = useState(defaultDt.time);
-  const [maxMinutes, setMaxMinutes] = useState(60);
+  const [maxMinutes, setMaxMinutes] = useState(defaultMaxMinutes);
+  const [customMaxMinutes, setCustomMaxMinutes] = useState(!RECORDING_LIMITS.includes(defaultMaxMinutes));
 
   const [sourceUrl, setSourceUrl] = useState("");
-  const [chunkSeconds, setChunkSeconds] = useState(10);
-  const [startFromBeginning, setStartFromBeginning] = useState(true);
+  const [sourceType, setSourceType] = useState("youtube");
+  const [appInputs, setAppInputs] = useState({ available: false, windows: [], detail: "앱 목록을 불러오고 있습니다." });
+  const [appKey, setAppKey] = useState("");
+  const [asrOptions, setAsrOptions] = useState([]);
+  const [asrBackend, setAsrBackend] = useState("");
+  const [recordAudio, setRecordAudio] = useState(true);
+  const [recordVideo, setRecordVideo] = useState(false);
+  const [transcribe, setTranscribe] = useState(true);
+  const [chatEvents, setChatEvents] = useState([]);
+  const [chatOffset, setChatOffset] = useState(0);
+  const [chatMessage, setChatMessage] = useState("");
+  const [chatImporting, setChatImporting] = useState(false);
+  const [chunkSeconds, setChunkSeconds] = useState(defaultChunkSeconds);
+  const [startFromBeginning, setStartFromBeginning] = useState(defaultStartFromBeginning);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  const [copyError, setCopyError] = useState("");
+  const sourceInput = useRef(null);
+  const returnTab = useRef("live");
+  const liveList = useRef(null);
+  const listScrollTop = useRef(0);
+  const pendingListFocus = useRef(null);
+  const runButtons = useRef(new Map());
+  const readerHeading = useRef(null);
+  const refreshVersion = useRef(0);
+  const appliedRefreshVersion = useRef(0);
   const transcriptRefs = useRef(new Map());
   const transcriptScrollState = useRef(new Map());
   const previousTranscriptByRun = useRef(new Map());
@@ -166,10 +172,123 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [copiedRunId, setCopiedRunId] = useState(null);
   const copyFeedbackTimer = useRef(null);
+  const [copiedChunkKey, setCopiedChunkKey] = useState(null);
+  const copyChunkFeedbackTimer = useRef(null);
 
-  const activeCount = useMemo(() => runs.filter((run) => ACTIVE_STATES.has(run.status)).length, [runs]);
-  const pendingSchedulesCount = useMemo(() => schedules.filter((s) => s.status === "pending" || s.status === "running").length, [schedules]);
+  const runIds = useMemo(() => new Set(runs.map((run) => run.id)), [runs]);
+  const emptyFailureCount = useMemo(() => runs.filter(isEmptyFailedRun).length, [runs]);
+  const listedRuns = useMemo(() => visibleLiveRuns(runs, { showEmptyFailures }), [runs, showEmptyFailures]);
+  const activeRuns = listedRuns.filter((run) => ACTIVE_STATES.has(run.status));
+  const query = historyQuery.trim().toLocaleLowerCase("ko-KR");
+  const historyRuns = useMemo(() => listedRuns.filter((run) => !ACTIVE_STATES.has(run.status) && (!query
+    || [run.title, run.transcript].some((value) => String(value || "").toLocaleLowerCase("ko-KR").includes(query)))), [listedRuns, query]);
+  const plannedSchedules = schedules.filter((item) => item.status === "pending" || item.status === "running");
+  const pastSchedules = schedules.filter((item) => item.status !== "pending" && item.status !== "running"
+    && (scheduleFilter === "all" || item.status === scheduleFilter));
+  const lastRunUpdate = activeRuns.reduce((latest, run) => Math.max(latest, Date.parse(run.updated_at) || 0), 0);
   const selectedRun = useMemo(() => runs.find((run) => run.id === selectedRunId) || null, [runs, selectedRunId]);
+  const currentChatRun = useRef(null);
+  const chatRevision = useRef(0);
+  currentChatRun.current = selectedRunId;
+  const selectedTranscript = selectedRun?.transcript;
+  const selectedBlocks = useMemo(() => buildTranscriptBlocks(selectedTranscript), [selectedTranscript]);
+  const isAppInput = sourceType === "windows_app";
+  const selectedInput = appInputs.windows.find(item => appInputKey(item) === appKey);
+  const selectedBackend = asrOptions.find(item => item.backend === (asrBackend || service.asr?.backend));
+  const hasAppChat = selectedRun?.source_type === "windows_app" && Boolean(selectedRun.capture_started_at);
+  const liveAppChat = hasAppChat && ACTIVE_STATES.has(selectedRun.status);
+  const timeline = useMemo(() => {
+    if (!chatEvents.length) return selectedBlocks;
+    return [...buildTranscriptBlocks(selectedTranscript, { group: false }), ...chatEvents.map((event, index) => ({
+      id: `chat-${index}`, startSeconds: event.time_seconds, showTimestamp: true, text: event.text, sender: event.sender, chat: true
+    }))].sort((a, b) => a.startSeconds - b.startSeconds);
+  }, [selectedBlocks, selectedTranscript, chatEvents]);
+  const selectedRunCopyChunks = useMemo(() => selectedRun ? splitTranscriptForCopy(selectedRun) : [], [selectedRun]);
+
+  const refreshAppInputs = useCallback(async () => {
+    try {
+      const result = await api.listAppInputs();
+      setAppInputs(result);
+      setAppKey(previous => result.windows.some(item => appInputKey(item) === previous) ? previous : "");
+    } catch (inputError) {
+      setAppInputs({ available: false, windows: [], detail: inputError.message });
+      setAppKey("");
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (service.ready && isAppInput) void refreshAppInputs();
+  }, [service.ready, isAppInput, refreshAppInputs]);
+
+  useEffect(() => {
+    if (!service.ready || !api.listAsrOptions) return;
+    let disposed = false;
+    api.listAsrOptions().then(options => { if (!disposed) setAsrOptions(options); })
+      .catch(() => { if (!disposed) setAsrOptions([]); });
+    return () => { disposed = true; };
+  }, [api, service.ready, engineRevision]);
+
+  useEffect(() => {
+    let disposed = false;
+    const revision = ++chatRevision.current;
+    setChatEvents([]);
+    setChatOffset(0);
+    setChatMessage("");
+    if (hasAppChat && api.getZoomChat) api.getZoomChat(selectedRunId)
+      .then(events => { if (!disposed && revision === chatRevision.current) setChatEvents(events); })
+      .catch(error => { if (!disposed && revision === chatRevision.current) setChatMessage(error.message); });
+    return () => { disposed = true; };
+  }, [api, selectedRunId, hasAppChat]);
+
+  useEffect(() => {
+    if (!liveAppChat || !api.getZoomChat) return;
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      if (chatImporting) return;
+      const revision = ++chatRevision.current;
+      api.getZoomChat(selectedRunId).then(events => {
+        if (!disposed && revision === chatRevision.current) setChatEvents(events);
+      }).catch(error => { if (!disposed && revision === chatRevision.current) setChatMessage(error.message); });
+    }, 2500);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [api, liveAppChat, selectedRunId, chatImporting]);
+
+  async function importSelectedChat() {
+    const runId = selectedRunId;
+    ++chatRevision.current;
+    setChatImporting(true);
+    setChatMessage("");
+    try {
+      const result = await api.importZoomChat(runId, Number(chatOffset));
+      if (result && currentChatRun.current === runId) {
+        setChatEvents(result.events);
+        setChatMessage(result.parsed_count ? `공개 메시지 ${result.parsed_count}개 가져옴 · 총 ${result.events.length}개` : "공개 메시지를 찾지 못했습니다. 수신 범위가 Everyone으로 명시된 메시지만 가져옵니다.");
+      }
+    } catch (chatError) {
+      if (currentChatRun.current === runId) setChatMessage(chatError.message);
+    } finally {
+      setChatImporting(false);
+    }
+  }
+
+  useEffect(() => setChunkSeconds(defaultChunkSeconds), [defaultChunkSeconds]);
+  useEffect(() => setStartFromBeginning(defaultStartFromBeginning), [defaultStartFromBeginning]);
+  useEffect(() => {
+    setMaxMinutes(defaultMaxMinutes);
+    setCustomMaxMinutes(!RECORDING_LIMITS.includes(defaultMaxMinutes));
+  }, [defaultMaxMinutes]);
+
+  useLayoutEffect(() => {
+    if (activeTab !== "live") return;
+    if (selectedRunId) {
+      readerHeading.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!liveList.current) return;
+    liveList.current.scrollTop = listScrollTop.current;
+    runButtons.current.get(pendingListFocus.current)?.focus({ preventScroll: true });
+    pendingListFocus.current = null;
+  }, [activeTab, selectedRunId]);
 
   const captureTranscriptScroll = useCallback(() => {
     transcriptRefs.current.forEach((element, runId) => {
@@ -183,17 +302,10 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   }, []);
 
   useLayoutEffect(() => {
-    runs.forEach((run) => {
-      const element = transcriptRefs.current.get(run.id);
-      if (!element) return;
-      const previous = transcriptScrollState.current.get(run.id);
-      if (!previous || previous.followTail) {
-        element.scrollTop = element.scrollHeight;
-        return;
-      }
-      element.scrollTop = Math.min(previous.scrollTop, Math.max(0, element.scrollHeight - element.clientHeight));
-    });
-  }, [runs]);
+    const element = transcriptRefs.current.get(selectedRunId);
+    const previous = transcriptScrollState.current.get(selectedRunId);
+    if (element && previous) element.scrollTop = previous.followTail ? element.scrollHeight : previous.scrollTop;
+  }, [selectedRunId, selectedTranscript]);
 
   const markIncomingTranscriptBlocks = useCallback((nextRuns) => {
     const incomingIds = [];
@@ -210,31 +322,43 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
     if (incomingHighlightTimer.current) window.clearTimeout(incomingHighlightTimer.current);
     incomingHighlightTimer.current = window.setTimeout(() => setRecentBlockIds(new Set()), 2400);
   }, []);
-  const refreshData = useCallback(async () => {
-    try {
-      const [nextRuns, nextSchedules] = await Promise.all([
-        api.listLiveRuns().catch(() => []),
-        api.listSchedules ? api.listSchedules().catch(() => []) : []
-      ]);
-      markIncomingTranscriptBlocks(nextRuns);
+  const refreshData = useCallback(async (includeHistory = false) => {
+    const version = ++refreshVersion.current;
+    const [nextRuns, nextSchedules] = await Promise.allSettled([api.listLiveRuns(includeHistory === true), api.listSchedules?.()]);
+    if (version <= appliedRefreshVersion.current) return;
+    appliedRefreshVersion.current = version;
+    if (nextRuns.status === "fulfilled") {
+      markIncomingTranscriptBlocks(nextRuns.value);
       captureTranscriptScroll();
-      setRuns(nextRuns);
-      setSchedules(nextSchedules);
-      setError("");
-    } catch (refreshError) {
-      setError(refreshError.message);
+      setRuns(previous => {
+        if (includeHistory === true) return nextRuns.value;
+        const currentIds = new Set(nextRuns.value.map(run => run.id));
+        return [...nextRuns.value, ...previous.filter(run => !currentIds.has(run.id) && !ACTIVE_STATES.has(run.status))];
+      });
     }
+    if (nextSchedules.status === "fulfilled" && nextSchedules.value) setSchedules(nextSchedules.value);
+    setRefreshError([nextRuns, nextSchedules].find((result) => result.status === "rejected")?.reason?.message || "");
   }, [api, captureTranscriptScroll, markIncomingTranscriptBlocks]);
 
   useEffect(() => {
     let disposed = false;
     let timer;
+    setRefreshError("");
+    setError("");
     api.initializeLiveService()
-      .then((state) => {
+      .then(async (state) => {
         if (disposed) return;
         setService({ ...state, loading: false, detail: state.detail || (state.running ? "실시간 엔진 준비 완료" : "실시간 엔진을 시작하지 못했습니다.") });
+        if (state.paused) {
+          return api.listSchedules?.().then(items => {
+            if (!disposed) setSchedules(items);
+          }).catch(error => {
+            if (!disposed) setRefreshError(error.message);
+          });
+        }
         if (!state.ready) return;
-        refreshData();
+        await refreshData(true);
+        if (disposed) return;
         timer = window.setInterval(refreshData, 1500);
       })
       .catch((initializeError) => {
@@ -244,26 +368,31 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
       });
     return () => {
       disposed = true;
+      appliedRefreshVersion.current = refreshVersion.current;
       if (timer) window.clearInterval(timer);
       if (incomingHighlightTimer.current) window.clearTimeout(incomingHighlightTimer.current);
       if (copyFeedbackTimer.current) window.clearTimeout(copyFeedbackTimer.current);
+      if (copyChunkFeedbackTimer.current) window.clearTimeout(copyChunkFeedbackTimer.current);
     };
-  }, [api, refreshData]);
+  }, [api, refreshData, engineRevision]);
 
   async function handleFormSubmit(event) {
     event.preventDefault();
-    if (!sourceUrl.trim()) return;
+    if (isAppInput ? !selectedInput : !sourceUrl.trim()) return;
 
     setSubmitting(true);
     setError("");
 
-    if (execMode === "instant") {
+    if (execMode === "instant" || isAppInput) {
       try {
         const run = await api.startLiveTranscription({
-          source_url: sourceUrl,
+          ...(isAppInput ? { source_type: "windows_app", app_input: selectedInput, record_audio: recordAudio || recordVideo,
+            record_video: recordVideo, transcribe } : { source_url: sourceUrl }),
+          ...(asrBackend && (!isAppInput || transcribe) ? { asr_backend: asrBackend } : {}),
           chunk_seconds: Number(chunkSeconds),
           start_from_beginning: startFromBeginning
         });
+        appliedRefreshVersion.current = refreshVersion.current;
         captureTranscriptScroll();
         setRuns((previous) => [run, ...previous.filter((item) => item.id !== run.id)]);
         setSourceUrl("");
@@ -293,9 +422,11 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
           scheduled_at: scheduledAt,
           max_minutes: Number(maxMinutes),
           chunk_seconds: Number(chunkSeconds),
-          start_from_beginning: startFromBeginning
+          start_from_beginning: startFromBeginning,
+          ...(asrBackend ? { asr_backend: asrBackend } : {})
         });
 
+        appliedRefreshVersion.current = refreshVersion.current;
         setSchedules((prev) => [newSched, ...prev.filter((item) => item.id !== newSched.id)]);
         setSourceUrl("");
         setActiveTab("schedules");
@@ -312,6 +443,7 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   async function stopRun(runId) {
     try {
       const run = await api.stopLiveTranscription(runId);
+      appliedRefreshVersion.current = refreshVersion.current;
       captureTranscriptScroll();
       setRuns((previous) => previous.map((item) => item.id === run.id ? run : item));
       onLog?.(`실시간 전사 중지 요청: ${run.title}`, "warn");
@@ -323,6 +455,7 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   async function handleCancelSchedule(scheduleId) {
     try {
       await api.cancelSchedule(scheduleId);
+      appliedRefreshVersion.current = refreshVersion.current;
       refreshData();
     } catch (err) {
       setError(err.message);
@@ -332,535 +465,496 @@ export function LiveTranscriptionWorkspace({ api, onLog }) {
   async function handleDeleteSchedule(scheduleId) {
     try {
       await api.deleteSchedule(scheduleId);
+      appliedRefreshVersion.current = refreshVersion.current;
       refreshData();
     } catch (err) {
       setError(err.message);
     }
   }
   async function copyRun(run) {
+    setCopyError("");
     try {
-      await copyText(copyTextForRun(run));
+      await copyText(copyTextForRun(run), api);
       setCopiedRunId(run.id);
       if (copyFeedbackTimer.current) window.clearTimeout(copyFeedbackTimer.current);
       copyFeedbackTimer.current = window.setTimeout(() => setCopiedRunId(null), 1800);
       onLog?.(`제목과 전사문을 복사했습니다: ${run.title || "YouTube live"}`, "success");
     } catch (copyError) {
-      setError(copyError.message || "클립보드에 복사하지 못했습니다.");
+      const message = copyError.message || "클립보드에 복사하지 못했습니다.";
+      setCopyError(message);
+      onLog?.(`복사 실패: ${message}`, "error");
     }
   }
 
+  async function copyRunChunk(run, chunk) {
+    setCopyError("");
+    try {
+      await copyText(chunk.text, api);
+      const chunkKey = `${run.id}:${chunk.index}`;
+      setCopiedChunkKey(chunkKey);
+      if (copyChunkFeedbackTimer.current) window.clearTimeout(copyChunkFeedbackTimer.current);
+      copyChunkFeedbackTimer.current = window.setTimeout(() => setCopiedChunkKey(null), 1800);
+      onLog?.(`${run.title || "YouTube live"} ${chunk.index}/${chunk.total}부를 복사했습니다.`, "success");
+    } catch (copyError) {
+      const message = copyError.message || "클립보드에 복사하지 못했습니다.";
+      setCopyError(message);
+      onLog?.(`복사 실패: ${message}`, "error");
+    }
+  }
+
+  function openRun(runId) {
+    returnTab.current = activeTab;
+    listScrollTop.current = liveList.current?.scrollTop ?? listScrollTop.current;
+    pendingListFocus.current = activeTab === "live" ? runId : null;
+    setCopyError("");
+    setSelectedRunId(runId);
+    setActiveTab("live");
+  }
+
+  function rememberRunButton(runId, element) {
+    if (element) runButtons.current.set(runId, element);
+    else runButtons.current.delete(runId);
+  }
+
+  function switchTab(tab) {
+    if (liveList.current) listScrollTop.current = liveList.current.scrollTop;
+    setActiveTab(tab);
+    setSelectedRunId(null);
+    if (tab === "schedules") { setSourceType("youtube"); setExecMode("schedule"); }
+    if (tab === "live") setExecMode("instant");
+  }
+
+  function startNewSchedule() {
+    setSourceType("youtube");
+    setExecMode("schedule");
+    sourceInput.current?.focus();
+  }
+
+  function renderNavigation(action) {
+    return (
+      <div className="sorok-live-navigation">
+        <nav aria-label="실시간 전사 화면">
+          {WORKSPACE_TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              data-current={activeTab === id}
+              aria-current={id !== "channels" && activeTab === id ? "page" : undefined}
+              aria-pressed={id === "channels" ? activeTab === id : undefined}
+              onClick={() => switchTab(id)}
+            >
+              <Icon aria-hidden="true" />{label}
+            </button>
+          ))}
+        </nav>
+        {action}
+      </div>
+    );
+  }
+
+  const scheduleRow = (schedule) => {
+    const scheduled = schedule.scheduled_at ? new Date(schedule.scheduled_at) : null;
+    const timeSpecified = schedule.type === "time";
+    const validDate = scheduled && Number.isFinite(scheduled.getTime());
+    const { status } = schedule;
+    const past = status !== "pending" && status !== "running";
+    const tone = { running: "live", pending: "pending", failed: "error" }[status] || "neutral";
+    const title = schedule.title || schedule.source_url;
+    return (
+      <li key={schedule.id} className="sorok-live-schedule-row">
+        <div className="sorok-live-slot">
+          {timeSpecified ? (
+            validDate ? <><time dateTime={schedule.scheduled_at}>{SCHEDULE_TIME.format(scheduled)}</time><small>{SCHEDULE_DATE.format(scheduled)}</small></> : "시간 미정"
+          ) : <span><Radio aria-hidden="true" />방송 시작 시</span>}
+        </div>
+        <div className="sorok-live-row-copy">
+          <h4 title={title}>{title}</h4>
+          {schedule.error_message
+            ? <p className="sorok-live-error-text" title={schedule.error_message}>{schedule.error_message}</p>
+            : <p>{timeSpecified ? "시간 지정" : "자동 감지"} · {schedule.max_minutes > 0 ? `최대 ${schedule.max_minutes}분` : "시간 제한 없음"}</p>}
+        </div>
+        <span className="sorok-live-status" data-tone={tone}>{status === "pending" && !timeSpecified ? "감지 대기" : SCHEDULE_STATUS[status] || "상태 확인 필요"}</span>
+        <div className="sorok-live-actions">
+          {runIds.has(schedule.live_run_id) && (
+            <Button variant="ghost" className="sorok-live-link" aria-label="전사 보기" onClick={() => openRun(schedule.live_run_id)}>전사문 보기</Button>
+          )}
+          {status === "pending" && <Button variant="ghost" onClick={() => handleCancelSchedule(schedule.id)}>예약 취소</Button>}
+          {past && (
+            <Button variant="ghost" size="icon" aria-label={`예약 삭제 ${title}`} title="예약 삭제" onClick={() => handleDeleteSchedule(schedule.id)}>
+              <Trash2 aria-hidden="true" size={17} />
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  };
+
+  const hasTranscript = Boolean(String(selectedTranscript || "").trim());
+  const reconnectingCount = activeRuns.filter((run) => run.status === "reconnecting").length;
+  const runningCount = activeRuns.length - reconnectingCount;
+  const engineLabel = service.loading ? "엔진 시작 중" : service.paused ? "엔진 중지됨" : service.ready ? "엔진 준비됨" : "엔진 확인 필요";
+  const outputPath = service.projectRoot ? `${service.projectRoot}/data/knowledge` : "";
+  const startMode = (
+    <fieldset className="sorok-live-field">
+      <legend>실행 방식</legend>
+      <div className="sorok-live-segments">
+        <button type="button" aria-pressed={execMode === "instant"} onClick={() => setExecMode("instant")}><Play aria-hidden="true" />바로 전사</button>
+        <button type="button" aria-pressed={execMode === "schedule"} onClick={() => setExecMode("schedule")}><CalendarClock aria-hidden="true" />예약 전사</button>
+      </div>
+    </fieldset>
+  );
+
   return (
-    <>
-      <div className="grid min-h-0 grid-cols-[420px_minmax(0,1fr)] gap-3 p-3">
-        <Card className="flex min-h-0 flex-col">
-          <CardHeader>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <CardTitle className="flex items-center gap-2"><Radio className="h-5 w-5 text-primary" /> 실시간 전사</CardTitle>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">YouTube 라이브 또는 일반 영상 URL을 연속 청크로 전사합니다.</p>
+    <div className="sorok-live">
+      {activeTab === "channels" ? (
+        <ChannelAutomationPanel api={api} onLog={onLog} onRunCreated={refreshData} onOpenRun={openRun} runIds={runIds} renderNavigation={renderNavigation} />
+      ) : (
+        <div className="sorok-live-body">
+          <aside className="sorok-live-sidebar" aria-labelledby="sorok-live-start-heading">
+            <div>
+              <div className="sorok-live-between">
+                <h2 id="sorok-live-start-heading"><Radio aria-hidden="true" />실시간 전사</h2>
+                {onOpenSettings ? (
+                  <button type="button" className="sorok-live-engine" data-ready={service.ready} title={service.detail} onClick={() => onOpenSettings(service)}>{engineLabel}</button>
+                ) : <span className="sorok-live-engine" data-ready={service.ready} title={service.detail}>{engineLabel}</span>}
               </div>
-              <Badge variant={service.ready ? "success" : "outline"}>
-                {service.loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wifi className="h-3 w-3" />}
-                {service.ready ? "Engine ready" : "Setup needed"}
-              </Badge>
+              <p className="sorok-live-note">{service.asr?.max_captures ? `동시 수집 ${service.asr.max_captures}개` : "YouTube 및 Windows 앱 오디오를 전사합니다."}</p>
             </div>
-          </CardHeader>
-          <CardContent className="flex min-h-0 flex-1 flex-col gap-6">
-            <form className="space-y-4" onSubmit={handleFormSubmit}>
-              {/* Execution Mode Selector */}
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-muted-foreground">실행 방식</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    variant={execMode === "instant" ? "default" : "outline"}
-                    className="h-9 text-xs font-semibold"
-                    onClick={() => setExecMode("instant")}
-                  >
-                    <Play className="mr-1.5 h-3.5 w-3.5" fill={execMode === "instant" ? "currentColor" : "none"} />
-                    즉시 시작
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={execMode === "schedule" ? "default" : "outline"}
-                    className="h-9 text-xs font-semibold"
-                    onClick={() => setExecMode("schedule")}
-                  >
-                    <CalendarClock className="mr-1.5 h-3.5 w-3.5" />
-                    예약 모드
-                  </Button>
-                </div>
-              </div>
-
-              {/* YouTube URL */}
-              <div className="space-y-1.5">
-                <Label htmlFor="live-source-url">YouTube URL</Label>
-                <Input
-                  id="live-source-url"
-                  type="url"
-                  required
-                  value={sourceUrl}
-                  onChange={(event) => setSourceUrl(event.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                />
-              </div>
-
-              {/* Schedule Specific Options */}
-              {execMode === "schedule" && (
-                <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">예약 유형</Label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={scheduleType === "time" ? "default" : "outline"}
-                        className="h-8 text-xs"
-                        onClick={() => setScheduleType("time")}
-                      >
-                        지정 시간 시작
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={scheduleType === "upcoming" ? "default" : "outline"}
-                        className="h-8 text-xs"
-                        onClick={() => setScheduleType("upcoming")}
-                      >
-                        방송 시작 시 감지
-                      </Button>
-                    </div>
-                  </div>
-
-                  {scheduleType === "time" && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">시작 날짜</Label>
-                        <Input
-                          type="date"
-                          className="h-8 text-xs"
-                          value={scheduledDate}
-                          onChange={(e) => setScheduledDate(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">시작 시간</Label>
-                        <Input
-                          type="time"
-                          className="h-8 text-xs"
-                          value={scheduledTime}
-                          onChange={(e) => setScheduledTime(e.target.value)}
-                          required
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="sched-max-minutes" className="text-xs">최대 녹화 시간 (분)</Label>
-                      <span className="text-[11px] text-muted-foreground">
-                        {Number(maxMinutes) > 0 ? `${maxMinutes}분 후 자동 종료` : "무제한 (수동 정지까지)"}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        id="sched-max-minutes"
-                        type="number"
-                        min="0"
-                        max="1440"
-                        step="5"
-                        className="h-8 text-xs"
-                        value={maxMinutes}
-                        onChange={(e) => setMaxMinutes(e.target.value === "" ? "" : Math.max(0, parseInt(e.target.value, 10) || 0))}
-                        placeholder="0 = 무제한"
-                      />
-                      <div className="flex shrink-0 gap-1">
-                        {[30, 60, 90, 120, 0].map((mins) => (
-                          <Button
-                            key={mins}
-                            type="button"
-                            size="sm"
-                            variant={Number(maxMinutes) === mins ? "default" : "outline"}
-                            className="h-8 px-2 text-[11px]"
-                            onClick={() => setMaxMinutes(mins)}
-                          >
-                            {mins === 0 ? "무제한" : `${mins}분`}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Common Options */}
-              <fieldset className="space-y-2">
-                <legend className="text-xs font-semibold text-muted-foreground">시작 위치</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={startFromBeginning ? "default" : "outline"}
-                    className="h-8 text-xs"
-                    onClick={() => setStartFromBeginning(true)}
-                  >
-                    처음부터
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={!startFromBeginning ? "default" : "outline"}
-                    className="h-8 text-xs"
-                    onClick={() => setStartFromBeginning(false)}
-                  >
-                    현재부터
-                  </Button>
+            <form className="sorok-live-form" onSubmit={handleFormSubmit} aria-busy={submitting}>
+              <fieldset className="sorok-live-field">
+                <legend>입력 소스</legend>
+                <div className="sorok-live-segments">
+                  <button type="button" aria-pressed={!isAppInput} onClick={() => setSourceType("youtube")}>YouTube</button>
+                  <button type="button" aria-pressed={isAppInput} onClick={() => { setSourceType("windows_app"); setExecMode("instant"); }}>Windows 앱</button>
                 </div>
               </fieldset>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="live-chunk-seconds" className="text-xs">청크 길이</Label>
-                <select
-                  id="live-chunk-seconds"
-                  className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs"
-                  value={chunkSeconds}
-                  onChange={(event) => setChunkSeconds(Number(event.target.value))}
-                >
+              {!isAppInput && startMode}
+              {isAppInput ? <>
+                <div className="sorok-live-field">
+                  <div className="sorok-live-between"><Label htmlFor="live-app-input">앱 / 창 선택</Label>
+                    <Button type="button" variant="ghost" size="sm" onClick={refreshAppInputs} disabled={!service.ready}><RefreshCw size={14} />목록 갱신</Button>
+                  </div>
+                  <select id="live-app-input" value={appKey} onChange={event => setAppKey(event.target.value)} required>
+                    <option value="">Zoom 등 실행 중인 앱 선택</option>
+                    {appInputs.windows.map(item => <option key={appInputKey(item)} value={appInputKey(item)}>{item.app} · {item.title}</option>)}
+                  </select>
+                  <p className="sorok-live-note" role="status">{appInputs.detail}</p>
+                </div>
+                <fieldset className="sorok-live-field">
+                  <legend>수집 옵션</legend>
+                  <label className="sorok-live-checkbox"><input type="checkbox" checked={transcribe} onChange={event => setTranscribe(event.target.checked)} />실시간 전사</label>
+                  <label className="sorok-live-checkbox"><input type="checkbox" checked={recordAudio || recordVideo} disabled={recordVideo} onChange={event => setRecordAudio(event.target.checked)} />오디오 저장 (WAV)</label>
+                  <label className="sorok-live-checkbox"><input type="checkbox" checked={recordVideo} onChange={event => setRecordVideo(event.target.checked)} />선택한 창 영상 녹화 (MKV)</label>
+                  {recordVideo && <p className="sorok-live-note">창을 열어 두세요. 앱 재생 오디오도 함께 보관됩니다.</p>}
+                </fieldset>
+              </> : <div className="sorok-live-field">
+                <Label htmlFor="live-source-url">YouTube URL</Label>
+                <Input ref={sourceInput} id="live-source-url" type="url" required value={sourceUrl}
+                  onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://youtu.be/…" />
+              </div>}
+              {(!isAppInput || transcribe) && <div className="sorok-live-field">
+                <Label htmlFor="live-asr-backend">전사 엔진</Label>
+                <select id="live-asr-backend" value={asrBackend} onChange={event => setAsrBackend(event.target.value)}>
+                  <option value="">기본값 {service.asr?.backend === "cohere_nano" ? "(Cohere Nano)" : service.asr?.backend === "whisper" ? "(Whisper)" : ""}</option>
+                  {asrOptions.map(option => <option key={option.backend} value={option.backend} disabled={!option.available}>{option.backend === "cohere_nano" ? "Cohere Nano · ONNX CUDA" : "Whisper"}{option.available ? "" : " · 사용 불가"}</option>)}
+                </select>
+                {selectedBackend && <p className="sorok-live-note">{selectedBackend.detail}</p>}
+                {asrOptions.filter(option => !option.available && option.backend !== selectedBackend?.backend).map(option => <p key={option.backend} className="sorok-live-note">{option.backend === "cohere_nano" ? "Cohere Nano" : "Whisper"} · {option.detail}</p>)}
+              </div>}
+              {!isAppInput && execMode === "schedule" && (
+                <>
+                  <fieldset className="sorok-live-field">
+                    <legend>예약 유형</legend>
+                    <div className="sorok-live-segments">
+                      <button type="button" aria-pressed={scheduleType === "time"} onClick={() => setScheduleType("time")}>시간 지정</button>
+                      <button type="button" aria-pressed={scheduleType === "upcoming"} onClick={() => setScheduleType("upcoming")}>방송 시작 감지</button>
+                    </div>
+                  </fieldset>
+                  {scheduleType === "time" && (
+                    <fieldset className="sorok-live-field">
+                      <legend>예약 시작 일시</legend>
+                      <div className="sorok-live-date">
+                        <Input type="date" aria-label="시작 날짜" required value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} />
+                        <Input type="time" aria-label="시작 시간" required value={scheduledTime} onChange={(event) => setScheduledTime(event.target.value)} />
+                      </div>
+                    </fieldset>
+                  )}
+                  <div className="sorok-live-field">
+                    <Label htmlFor="sched-max-minutes">최대 녹화 시간 (분)</Label>
+                    <div className="sorok-live-date">
+                      <select id="sched-max-minutes" value={customMaxMinutes ? "custom" : maxMinutes}
+                        onChange={(event) => {
+                          const custom = event.target.value === "custom";
+                          setCustomMaxMinutes(custom);
+                          if (!custom) setMaxMinutes(Number(event.target.value));
+                        }}>
+                        {RECORDING_LIMITS.map((minutes) => <option key={minutes} value={minutes}>{minutes ? `${minutes}분` : "무제한"}</option>)}
+                        <option value="custom">직접 입력</option>
+                      </select>
+                      {customMaxMinutes && (
+                        <Input aria-label="최대 녹화 시간 직접 입력 (분)" type="number" min="0" max="1440" step="1" required
+                          value={maxMinutes} onChange={(event) => setMaxMinutes(event.target.value === "" ? "" : Number(event.target.value))} />
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+              {!isAppInput && <fieldset className="sorok-live-field">
+                <legend>시작 위치</legend>
+                <div className="sorok-live-segments">
+                  <button type="button" aria-pressed={startFromBeginning} onClick={() => setStartFromBeginning(true)}>처음부터</button>
+                  <button type="button" aria-pressed={!startFromBeginning} onClick={() => setStartFromBeginning(false)}>현재부터</button>
+                </div>
+              </fieldset>}
+              <div className="sorok-live-field">
+                <Label htmlFor="live-chunk-seconds">전사 갱신 간격</Label>
+                <select id="live-chunk-seconds" value={chunkSeconds} onChange={(event) => setChunkSeconds(Number(event.target.value))}>
                   <option value={10}>10초 · 빠른 갱신</option>
                   <option value={15}>15초 · 표준</option>
                   <option value={30}>30초 · 안정적</option>
                   <option value={60}>60초 · 긴 문맥</option>
+                  {![10, 15, 30, 60].includes(defaultChunkSeconds) && <option value={defaultChunkSeconds}>{defaultChunkSeconds}초</option>}
                 </select>
               </div>
-
-              <Button
-                className="h-11 w-full text-sm font-bold"
-                disabled={!service.ready || submitting || !sourceUrl.trim()}
-                type="submit"
-              >
-                {submitting ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : execMode === "schedule" ? (
-                  <CalendarClock className="mr-2 h-4 w-4" />
-                ) : (
-                  <Play className="mr-2 h-4 w-4" fill="currentColor" />
-                )}
-                {execMode === "schedule" ? "예약 등록하기" : "전사 시작"}
+              <Button className="sorok-live-submit" disabled={!service.ready || submitting
+                || (isAppInput ? (!appInputs.available || !selectedInput || !(transcribe || recordAudio || recordVideo)) : !sourceUrl.trim())
+                || ((!isAppInput || transcribe) && selectedBackend?.available === false)} type="submit">
+                {submitting && <Loader2 aria-hidden="true" className="animate-spin" size={16} />}
+                {isAppInput ? "앱 수집 시작" : execMode === "schedule" ? "예약 등록하기" : "전사 시작"}
               </Button>
             </form>
+            {!service.ready && !service.loading && <p className="sorok-live-note" role="status">{service.detail}</p>}
+            <p className="sorok-live-side-hint"><Info aria-hidden="true" />실시간 전사가 진행되는 동안에는 일반 파일 전사를 시작할 수 없습니다.</p>
+          </aside>
 
-            <div className={cn("rounded-lg border p-4 text-sm leading-6", service.ready ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900")}>
-              <p className="font-semibold">{service.detail}</p>
-              {service.projectRoot && <p className="mt-1 break-all text-xs opacity-80">{service.projectRoot}</p>}
-            </div>
-            {error && <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
-            <p className="mt-auto text-xs leading-5 text-muted-foreground">일반 파일 전사와 실시간 전사는 GPU 메모리 충돌을 막기 위해 동시에 시작할 수 없습니다.</p>
-          </CardContent>
-        </Card>
-
-        {/* Right: Workspace (Live Runs / Scheduled Runs) */}
-        <Card className="flex min-h-0 flex-col">
-          <CardHeader className="shrink-0 pb-3">
-            <div className="flex items-center justify-between">
-              {/* Tab Selector */}
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant={activeTab === "live" ? "default" : "ghost"}
-                  className="h-8 text-xs font-semibold"
-                  onClick={() => { setActiveTab("live"); setSelectedRunId(null); }}
-                >
-                  <Radio className="mr-1.5 h-3.5 w-3.5" />
-                  방송 전사 현황 ({activeCount})
-                </Button>
-                <Button
-                  size="sm"
-                  variant={activeTab === "schedules" ? "default" : "ghost"}
-                  className="h-8 text-xs font-semibold"
-                  onClick={() => { setActiveTab("schedules"); setSelectedRunId(null); }}
-                >
-                  <CalendarClock className="mr-1.5 h-3.5 w-3.5" />
-                  예약 목록 ({pendingSchedulesCount})
-                </Button>
-              </div>
-              <Button size="sm" variant="outline" onClick={refreshData} disabled={!service.ready} className="h-8 text-xs">
-                <RefreshCw className="mr-1 h-3.5 w-3.5" /> 새로고침
+          <section className="sorok-live-main" aria-label="방송 전사">
+            {renderNavigation(
+              !selectedRun && <Button variant="ghost" className="sorok-live-refresh" onClick={() => refreshData(true)} disabled={!service.ready}>
+                <RefreshCw aria-hidden="true" size={16} />새로고침
               </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="min-h-0 flex-1 overflow-auto">
-            {activeTab === "live" ? (
-              /* Live Transcription Tab */
-              selectedRun ? (
-                /* Selected Single Run Detail View */
-                <div className="flex min-h-full flex-col gap-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <Button size="sm" variant="ghost" onClick={() => setSelectedRunId(null)}>
-                      <ArrowLeft className="mr-1.5 h-4 w-4" /> 목록으로
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => copyRun(selectedRun)} disabled={!selectedRun.transcript}>
-                      {copiedRunId === selectedRun.id ? <Check className="mr-1.5 h-4 w-4 text-emerald-600" /> : <Copy className="mr-1.5 h-4 w-4" />}
-                      {copiedRunId === selectedRun.id ? "복사됨" : "제목 + 내용 복사"}
-                    </Button>
+            )}
+            {(error || refreshError) && (
+              <div className="sorok-live-alert sorok-live-main-alert" role="alert">
+                <span>{error || refreshError}</span>
+                <Button variant="ghost" size="sm" onClick={() => error ? setError("") : setRefreshError("")}>확인</Button>
+              </div>
+            )}
+            {activeTab === "schedules" ? (
+              <div className="sorok-live-scroll sorok-live-content">
+                <section aria-label="진행 및 대기">
+                  <div className="sorok-live-section-heading sorok-live-between">
+                    <h3>진행 및 대기 <span>{plannedSchedules.length}</span></h3>
+                    <Button variant="ghost" className="sorok-live-link" onClick={startNewSchedule}><Plus size={16} aria-hidden="true" />새 예약</Button>
                   </div>
-                  <div className="rounded-xl border bg-card p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <Badge variant={selectedRun.status === "failed" ? "destructive" : ACTIVE_STATES.has(selectedRun.status) ? "success" : "secondary"}>
-                          {ACTIVE_STATES.has(selectedRun.status) && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                          {statusLabel(selectedRun)}
-                        </Badge>
-                        <h2 className="mt-3 text-xl font-bold leading-8">{selectedRun.title || "YouTube live"}</h2>
-                        <p className="mt-1 text-sm text-muted-foreground">{selectedRun.author || selectedRun.source_url}</p>
-                      </div>
-                      {!TERMINAL_STATES.has(selectedRun.status) && (
-                        <Button size="sm" variant="outline" onClick={() => stopRun(selectedRun.id)}>
-                          <Square className="mr-1.5 h-3.5 w-3.5" /> 중지
-                        </Button>
-                      )}
-                    </div>
-                    <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg bg-muted/50 p-3 text-sm">
-                      <div>
-                        <p className="text-xs text-muted-foreground">수집 시간</p>
-                        <p className="mt-1 font-semibold">{durationLabel(selectedRun.captured_seconds)}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">완료 청크</p>
-                        <p className="mt-1 font-semibold">{selectedRun.chunk_count || 0}개</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">마지막 갱신</p>
-                        <p className="mt-1 font-semibold">{updatedAtLabel(selectedRun.updated_at)}</p>
-                      </div>
-                    </div>
+                  {plannedSchedules.length ? <ul className="sorok-live-rows">{plannedSchedules.map(scheduleRow)}</ul>
+                    : <p className="sorok-live-list-empty">진행 중이거나 대기 중인 예약이 없습니다.</p>}
+                </section>
+                <section className="sorok-live-management-section" aria-label="지난 예약">
+                  <div className="sorok-live-section-heading sorok-live-between">
+                    <h3>지난 예약 <span>{pastSchedules.length}</span></h3>
+                    <select aria-label="지난 예약 상태" value={scheduleFilter} onChange={(event) => setScheduleFilter(event.target.value)}>
+                      <option value="all">전체 상태</option>
+                      <option value="completed">완료</option><option value="cancelled">취소</option><option value="failed">실패</option>
+                    </select>
                   </div>
-                  <div
-                    ref={(element) => {
-                      if (element) transcriptRefs.current.set(selectedRun.id, element);
-                      else transcriptRefs.current.delete(selectedRun.id);
-                    }}
-                    onScroll={(event) => {
-                      const element = event.currentTarget;
-                      const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
-                      transcriptScrollState.current.set(selectedRun.id, {
-                        scrollTop: element.scrollTop,
-                        followTail: distanceFromBottom <= 24
-                      });
-                    }}
-                    className="min-h-[420px] flex-1 overflow-auto rounded-xl bg-slate-950 px-8 py-7 text-slate-100"
-                  >
-                    {buildTranscriptBlocks(selectedRun.transcript).length > 0 ? (
-                      <div className="mx-auto max-w-3xl space-y-6">
-                        {buildTranscriptBlocks(selectedRun.transcript).map((block) => (
-                          <section
-                            key={block.id}
-                            className={cn("transition-colors duration-700", recentBlockIds.has(block.id) && "rounded-md bg-primary/15 px-3 py-2")}
-                          >
-                            {block.showTimestamp && (
-                              <time
-                                className="mb-2 block text-xs font-medium tracking-wide text-slate-500"
-                                title={`정확한 시작 시각 ${durationLabel(block.startSeconds)}`}
-                              >
-                                {transcriptTimeLabel(block.startSeconds)}
-                              </time>
-                            )}
-                            <p className="text-base leading-8 text-slate-100">{block.text}</p>
-                          </section>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="grid h-full min-h-[360px] place-items-center text-center text-sm leading-6 text-slate-400">
+                  {pastSchedules.length ? <ul className="sorok-live-rows">{pastSchedules.map(scheduleRow)}</ul>
+                    : <p className="sorok-live-list-empty">{scheduleFilter === "all" ? "지난 예약이 없습니다." : "선택한 상태의 예약이 없습니다."}</p>}
+                </section>
+              </div>
+            ) : selectedRun ? (
+              <div className="sorok-live-reader" key={selectedRun.id}>
+                <div className="sorok-live-reader-tools">
+                  <div className="sorok-live-reader-identity">
+                    <Button variant="ghost" aria-label="목록으로" onClick={() => {
+                      setSelectedRunId(null);
+                      setActiveTab(returnTab.current);
+                    }}><ArrowLeft aria-hidden="true" size={16} />목록</Button>
+                    <span className="sorok-live-status" data-tone={runTone(selectedRun)}>{statusLabel(selectedRun)}</span>
+                    {selectedRun.author && <span className="sorok-live-reader-author" title={selectedRun.author}>{selectedRun.author}</span>}
+                  </div>
+                  <div className="sorok-live-actions">
+                    {!TERMINAL_STATES.has(selectedRun.status) && selectedRun.status !== "stopping" && !(selectedRun.source_type === "windows_app" && selectedRun.status === "interrupted") && (
+                      <Button variant="ghost" disabled={!service.ready} onClick={() => stopRun(selectedRun.id)}>
+                        <Square aria-hidden="true" size={13} />{selectedRun.status === "interrupted" ? "이어받기 취소" : "중지"}
+                      </Button>
+                    )}
+                    {selectedBlocks.length > 1 && (
+                      <Button variant="ghost" className="sorok-live-link" onClick={() => {
+                        const element = transcriptRefs.current.get(selectedRun.id);
+                        if (element) element.scrollTop = element.scrollHeight;
+                      }}><ArrowDownToLine aria-hidden="true" size={16} />최신으로</Button>
+                    )}
+                    {selectedRunCopyChunks.length > 1 && (
+                      <details className="sorok-live-copy-menu">
+                        <summary>분할 복사 <ChevronDown aria-hidden="true" size={15} /></summary>
                         <div>
-                          <Loader2 className="mx-auto mb-3 h-5 w-5 animate-spin" />
-                          <p className="font-medium text-slate-200">{statusLabel(selectedRun)}</p>
-                          <p className="mt-1 max-w-sm">{statusHint(selectedRun)}</p>
+                          <p>파트당 약 12,000자</p>
+                          {selectedRunCopyChunks.map((chunk) => {
+                            const chunkKey = `${selectedRun.id}:${chunk.index}`;
+                            return (
+                              <Button key={chunkKey} variant="ghost" size="sm" onClick={() => copyRunChunk(selectedRun, chunk)}
+                                title={`약 ${chunk.charCount.toLocaleString()}자`}>
+                                {copiedChunkKey === chunkKey ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                                {chunk.index}부 {copiedChunkKey === chunkKey ? "복사됨" : "복사"}
+                              </Button>
+                            );
+                          })}
                         </div>
-                      </div>
+                      </details>
+                    )}
+                    {(hasTranscript || (selectedRun.transcribe !== false && TERMINAL_STATES.has(selectedRun.status))) && (
+                      <Button aria-label="제목 + 내용 복사" onClick={() => copyRun(selectedRun)}>
+                        {copiedRunId === selectedRun.id ? <Check aria-hidden="true" size={16} /> : <Copy aria-hidden="true" size={16} />}
+                        {copiedRunId === selectedRun.id ? "복사됨" : "전체 복사"}
+                      </Button>
                     )}
                   </div>
                 </div>
-              ) : runs.length === 0 ? (
-                <div className="grid h-full place-items-center rounded-lg border border-dashed text-center text-muted-foreground">
-                  <div>
-                    <Radio className="mx-auto mb-3 h-9 w-9 opacity-50" />
-                    <p className="font-semibold text-foreground">진행 중인 방송이 없습니다.</p>
-                    <p className="mt-1 text-sm">왼쪽에 YouTube URL을 입력해 시작하거나 예약하세요.</p>
-                  </div>
+                {copyError && <p className="sorok-live-alert" role="alert">{copyError}</p>}
+                <div className="sorok-live-reader-heading">
+                  <h2 ref={readerHeading} tabIndex={-1}>{selectedRun.title || "실시간 작업"}</h2>
+                  {(hasTranscript || selectedRun.source_type === "windows_app") && (
+                    <dl>
+                      <div><dt>수집 시간</dt><dd>{durationLabel(selectedRun.captured_seconds)}</dd></div>
+                      <div><dt>완료 청크</dt><dd>{selectedRun.chunk_count || 0}개</dd></div>
+                      <div><dt>마지막 갱신</dt><dd>{updatedAtLabel(selectedRun.updated_at)}</dd></div>
+                      {selectedRun.asr_backend && <div><dt>전사 엔진</dt><dd>{selectedRun.asr_backend === "cohere_nano" ? "Cohere Nano" : "Whisper"}</dd></div>}
+                    </dl>
+                  )}
+                  {selectedRun.source_type === "windows_app" && <div className="live-app-recording">
+                    {selectedRun.capture_started_at && <Button type="button" variant="outline" size="sm" onClick={() => api.openAppRecordingFolder(selectedRun.id).catch(error => setError(error.message))}>저장 폴더 열기</Button>}
+                    {selectedRun.audio_path && <span>오디오 저장 완료</span>}
+                    {selectedRun.video_path && <span>창 영상 저장 완료</span>}
+                    {selectedRun.recording_warning && <p role="status">{selectedRun.recording_warning}</p>}
+                    {["failed", "interrupted"].includes(selectedRun.status) && <p role="alert">{selectedRun.message}</p>}
+                  </div>}
+                  {hasAppChat && <div className="live-chat-import">
+                    <Label htmlFor="chat-offset">Zoom 공개 채팅 시간 보정 (초)</Label>
+                    <div className="live-chat-controls">
+                      <Input id="chat-offset" type="number" min="-86400" max="86400" step="1" value={chatOffset} onChange={event => setChatOffset(event.target.value)} />
+                      <Button type="button" variant="outline" size="sm" disabled={chatImporting || chatOffset === "" || !Number.isInteger(Number(chatOffset)) || Math.abs(Number(chatOffset)) > 86400} onClick={importSelectedChat}>저장 채팅 가져오기</Button>
+                    </div>
+                    <p className="sorok-live-note">Zoom 채팅의 경과 시간 + 보정값 = 녹화 시간. 회의 시작 1분 뒤 녹화를 시작했다면 -60초를 입력하세요.</p>
+                    {chatMessage && <p role="status" className="sorok-live-note">{chatMessage}</p>}
+                  </div>}
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  {runs.map((run) => (
-                    <article
-                      className="cursor-pointer overflow-hidden rounded-xl border bg-card transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      key={run.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedRunId(run.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") setSelectedRunId(run.id);
-                      }}
-                    >
-                      <div className="border-b p-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <Badge variant={run.status === "failed" ? "destructive" : ACTIVE_STATES.has(run.status) ? "success" : "secondary"}>
-                            {ACTIVE_STATES.has(run.status) && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                            {statusLabel(run)}
-                          </Badge>
-                          {!TERMINAL_STATES.has(run.status) && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                stopRun(run.id);
-                              }}
-                            >
-                              <Square className="h-3.5 w-3.5" /> 중지
-                            </Button>
-                          )}
-                        </div>
-                        <h3 className="mt-3 truncate font-bold" title={run.title}>{run.title || "YouTube live"}</h3>
-                        <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">
-                          {run.transcript ? buildTranscriptBlocks(run.transcript).at(-1)?.text : statusHint(run)}
-                        </p>
-                        <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                          <span>{run.chunk_count || 0}개 청크 · {durationLabel(run.captured_seconds)}</span>
-                          <span className="font-medium text-primary">클릭하여 전체 보기 →</span>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
+                <div className="sorok-live-reader-scroll" tabIndex={0} aria-label="전사문"
+                  ref={(element) => {
+                    if (element) transcriptRefs.current.set(selectedRun.id, element);
+                    else transcriptRefs.current.delete(selectedRun.id);
+                  }}
+                  onScroll={(event) => {
+                    const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+                    transcriptScrollState.current.set(selectedRun.id, { scrollTop, followTail: scrollHeight - scrollTop - clientHeight <= 24 });
+                  }}>
+                  {timeline.length ? timeline.map((block) => (
+                    <div key={block.id} className={`sorok-live-transcript-line${block.chat ? " live-public-chat-line" : ""}`} data-recent={recentBlockIds.has(block.id)}>
+                      {block.showTimestamp && (
+                        <time title={`정확한 시작 시각 ${durationLabel(block.startSeconds)}`}>{transcriptTimeLabel(block.startSeconds)}</time>
+                      )}
+                      <p>{block.chat && <strong>공개 채팅 · {block.sender}　</strong>}{block.text}</p>
+                    </div>
+                  )) : hasTranscript ? <p className="sorok-live-raw-transcript">{selectedTranscript}</p> : (
+                    <div className="sorok-live-reader-empty" role="status">
+                      <img src={selectedRun.status === "transcribing" ? typewriterImage : radioImage} alt="" />
+                      <h3>{ACTIVE_STATES.has(selectedRun.status) && selectedRun.transcribe !== false ? "첫 전사문을 준비하고 있어요" : statusLabel(selectedRun)}</h3>
+                      <p>{statusHint(selectedRun)}</p>
+                    </div>
+                  )}
                 </div>
-              )
+              </div>
             ) : (
-              /* Schedules Tab */
-              schedules.length === 0 ? (
-                <div className="grid h-full place-items-center rounded-lg border border-dashed text-center text-muted-foreground">
-                  <div>
-                    <CalendarClock className="mx-auto mb-3 h-9 w-9 opacity-50" />
-                    <p className="font-semibold text-foreground">등록된 예약이 없습니다.</p>
-                    <p className="mt-1 text-sm">왼쪽에서 '예약 모드'를 선택하여 새 예약을 등록하세요.</p>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {schedules.map((schedule) => {
-                    const isPending = schedule.status === "pending";
-                    const isRunning = schedule.status === "running";
-                    return (
-                      <div key={schedule.id} className="flex items-center justify-between gap-4 rounded-xl border bg-card p-4">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <Badge
-                              variant={
-                                isRunning
-                                  ? "success"
-                                  : isPending
-                                  ? "outline"
-                                  : schedule.status === "completed"
-                                  ? "secondary"
-                                  : "destructive"
-                              }
-                            >
-                              {isRunning && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                              {isRunning
-                                ? "녹화 진행 중"
-                                : isPending
-                                ? "예약 대기"
-                                : schedule.status === "completed"
-                                ? "완료됨"
-                                : schedule.status === "cancelled"
-                                ? "취소됨"
-                                : "실패"}
-                            </Badge>
-                            <span className="text-xs text-muted-foreground">
-                              {schedule.type === "time" ? (
-                                <span className="flex items-center gap-1 font-medium text-foreground">
-                                  <Clock3 className="h-3.5 w-3.5 text-primary" />
-                                  {formatScheduleTime(schedule.scheduled_at)} 시작
-                                </span>
-                              ) : (
-                                <span className="flex items-center gap-1 font-medium text-primary">
-                                  <Radio className="h-3.5 w-3.5" />
-                                  방송 시작 시 자동 감지
-                                </span>
-                              )}
-                            </span>
-                            {schedule.max_minutes > 0 && (
-                              <span className="text-xs text-muted-foreground">
-                                (최대 {schedule.max_minutes}분)
-                              </span>
-                            )}
+              <div className="sorok-live-scroll sorok-live-content" ref={liveList}>
+                {activeRuns.length ? (
+                  <section aria-label="진행 중인 방송">
+                    <div className="sorok-live-section-heading sorok-live-between">
+                      <h3>진행 중 <span>{activeRuns.length}</span></h3>
+                      {lastRunUpdate > 0 && <p className="sorok-live-note">마지막 갱신　{updatedAtLabel(lastRunUpdate)}</p>}
+                    </div>
+                    <ul className="sorok-live-rows">
+                      {activeRuns.map((run) => (
+                        <li key={run.id} className="sorok-live-stream-row">
+                          <span className="sorok-live-status" data-tone={runTone(run)}>{statusLabel(run)}</span>
+                          <div className="sorok-live-row-copy">
+                            <h4 title={run.title}>{run.title || "YouTube 방송"}</h4>
+                            <p>{run.author && `${run.author} · `}{runPreview(run)}</p>
                           </div>
-                          <h4 className="mt-2 truncate font-semibold text-sm" title={schedule.title || schedule.source_url}>
-                            {schedule.title || schedule.source_url}
-                          </h4>
-                          {schedule.error_message && (
-                            <p className="mt-1 text-xs text-destructive">{schedule.error_message}</p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {isRunning && schedule.live_run_id && (
-                            <Button
-                              size="sm"
-                              variant="default"
-                              className="h-8 text-xs"
-                              onClick={() => {
-                                setActiveTab("live");
-                                setSelectedRunId(schedule.live_run_id);
-                              }}
-                            >
-                              전사 보기
-                            </Button>
-                          )}
-                          {isPending && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs text-amber-700 hover:bg-amber-50"
-                              onClick={() => handleCancelSchedule(schedule.id)}
-                            >
-                              <Square className="mr-1 h-3 w-3" /> 예약 취소
-                            </Button>
-                          )}
-                          {!isPending && !isRunning && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 text-xs text-muted-foreground hover:text-destructive"
-                              onClick={() => handleDeleteSchedule(schedule.id)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
+                          <span className="sorok-live-duration">{durationLabel(run.captured_seconds)}</span>
+                          <div className="sorok-live-actions">
+                            <Button ref={(element) => rememberRunButton(run.id, element)} variant="ghost" className="sorok-live-link" onClick={() => openRun(run.id)}>{run.source_type === "windows_app" ? "작업 보기" : "전사문 보기"} <ArrowRight aria-hidden="true" size={15} /></Button>
+                            <Button variant="ghost" disabled={run.status === "stopping"} onClick={() => stopRun(run.id)}><Square aria-hidden="true" size={12} />중지</Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : (
+                  <div className="sorok-live-empty">
+                    <img src={radioImage} alt="" />
+                    <div><h3>진행 중인 작업이 없어요</h3><p className="sorok-live-note">YouTube URL 또는 Windows 앱을 선택해 수집을 시작하세요.</p></div>
+                  </div>
+                )}
+                <section className="sorok-live-history" aria-label="완료 기록">
+                  <div className="sorok-live-section-heading sorok-live-between">
+                    <h3>완료 기록 <span>{historyRuns.length}</span></h3>
+                    <label className="sorok-live-search">
+                      <Search aria-hidden="true" size={16} />
+                      <Input type="search" aria-label="제목 또는 전사문 검색" placeholder="제목 또는 전사문 검색" value={historyQuery}
+                        onChange={(event) => { setHistoryQuery(event.target.value); setVisibleRunLimit(50); }} />
+                    </label>
+                  </div>
+                  {emptyFailureCount > 0 && (
+                    <label className="sorok-live-checkbox sorok-live-note">
+                      <input type="checkbox" checked={showEmptyFailures}
+                        onChange={(event) => { setShowEmptyFailures(event.target.checked); setVisibleRunLimit(50); }} />
+                      결과 없는 실패 작업 {emptyFailureCount.toLocaleString()}개 표시 (기록 보존)
+                    </label>
+                  )}
+                  {historyGroups(historyRuns.slice(0, visibleRunLimit)).map((group) => (
+                    <section key={group.key} className="sorok-live-history-group">
+                      <h4>{group.label}</h4>
+                      <ul>
+                        {group.runs.map((run) => (
+                          <li key={run.id}>
+                            <button type="button" className="sorok-live-history-row" onClick={() => openRun(run.id)}
+                              ref={(element) => rememberRunButton(run.id, element)}>
+                              <span className="sorok-live-row-copy">
+                                <strong title={run.title}>{run.title || "YouTube 방송"}</strong>
+                                <small>{runPreview(run)}</small>
+                              </span>
+                              {run.status !== "completed" && <span className="sorok-live-status" data-tone={runTone(run)}>{statusLabel(run)}</span>}
+                              <span className="sorok-live-duration">{durationLabel(run.captured_seconds)}</span>
+                              <ChevronRight aria-hidden="true" size={16} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                  {historyRuns.length === 0 && <p className="sorok-live-list-empty">{query ? "검색 결과가 없습니다." : "완료 기록이 없습니다."}</p>}
+                  {historyRuns.length > visibleRunLimit && (
+                    <Button variant="outline" onClick={() => setVisibleRunLimit((limit) => limit + 50)}>이전 작업 50개 더 보기</Button>
+                  )}
+                </section>
+              </div>
             )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <footer className="studio-card-shadow flex min-h-0 items-center justify-between rounded-none border-x-0 border-b-0 border-t border-border bg-card px-5">
-        <div className="flex items-center gap-3 text-sm">
-          <Radio className="h-4 w-4" />
-          <span className="font-semibold">실시간 전사</span>
-          <span className="h-6 w-px bg-border" />
-          <span className="text-muted-foreground">
-            {activeCount ? `${activeCount}개 방송 처리 중` : "대기 중"}
-            {pendingSchedulesCount > 0 && ` · 예약 ${pendingSchedulesCount}건`}
+          </section>
+        </div>
+      )}
+      <footer className="sorok-live-footer">
+        <div className="sorok-live-footer-status">
+          <Radio aria-hidden="true" size={16} /><strong>실시간 전사</strong>
+          <span className="sorok-live-footer-detail">
+            {runningCount ? <span className="sorok-live-status" data-tone="live">작업 {runningCount}개 처리 중</span> : null}
+            {reconnectingCount ? <span className="sorok-live-status" data-tone="warning">{reconnectingCount}개 재연결 중</span> : null}
+            {!activeRuns.length && "입력 대기 중"}
+            {plannedSchedules.length > 0 && <span>예약 {plannedSchedules.length}건</span>}
           </span>
         </div>
-        <span className="text-xs text-muted-foreground">
-          {service.projectRoot ? `출력: ${service.projectRoot}\data\knowledge` : "실시간 출력 경로를 확인하세요."}
-        </span>
+        {onOpenLog ? (
+          <Button variant="ghost" onClick={() => onOpenLog()}><ListFilter aria-hidden="true" size={16} />활동 기록</Button>
+        ) : outputPath && <span className="sorok-live-output" title={outputPath}>출력 위치 · {outputPath}</span>}
       </footer>
-    </>
+    </div>
   );
 }

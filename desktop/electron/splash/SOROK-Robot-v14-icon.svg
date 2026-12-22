@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="132 135 760 760" role="img" aria-labelledby="name">
+  <title id="name">SOROK</title>
+  <defs>
+    <radialGradient id="orb" cx=".64" cy=".29" r=".77">
+      <stop stop-color="#77bbff"/>
+      <stop offset=".3" stop-color="#76abff"/>
+      <stop offset=".63" stop-color="#496ce1"/>
+      <stop offset=".9" stop-color="#3249c3"/>
+      <stop offset="1" stop-color="#333db1"/>
+    </radialGradient>
+    <radialGradient id="lavender" cx=".31" cy=".23" r=".52">
+      <stop stop-color="#d4caff" stop-opacity=".78"/>
+      <stop offset=".52" stop-color="#c6aeff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#bca4ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pool" cx=".71" cy=".29" r=".38">
+      <stop stop-color="#7ecbff" stop-opacity=".76"/>
+      <stop offset="1" stop-color="#66d9ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rim" cx=".52" cy=".54" r=".55">
+      <stop offset=".74" stop-color="#ffd4d0" stop-opacity="0"/>
+      <stop offset=".88" stop-color="#f5dcff" stop-opacity=".19"/>
+      <stop offset=".97" stop-color="#ffe2cc" stop-opacity=".86"/>
+      <stop offset="1" stop-color="#ffdac4"/>
+    </radialGradient>
+    <linearGradient id="falloff" x1=".33" y1=".09" x2=".59" y2=".54">
+      <stop stop-color="white"/>
+      <stop offset="1"/>
+    </linearGradient>
+    <mask id="sunrise"><circle cx="505" cy="493" r="304" fill="url(#falloff)"/></mask>
+    <radialGradient id="bounce" cx="0" cy="0" r="294" gradientUnits="userSpaceOnUse" gradientTransform="translate(355 803) rotate(26) scale(1 .38)">
+      <stop stop-color="#9b9eff" stop-opacity=".51"/>
+      <stop offset="1" stop-color="#9175ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ear" cx=".46" cy=".3" r=".77">
+      <stop stop-color="#94cfff"/>
+      <stop offset=".49" stop-color="#688ff2"/>
+      <stop offset=".88" stop-color="#4357cc"/>
+      <stop offset="1" stop-color="#3549c2"/>
+    </radialGradient>
+    <radialGradient id="earRim" cx=".73" cy=".67" r=".78">
+      <stop offset=".64" stop-color="#e2cfff" stop-opacity="0"/>
+      <stop offset=".87" stop-color="#ead1fc" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#ffdac9" stop-opacity=".93"/>
+    </radialGradient>
+    <linearGradient id="milk" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".99"/>
+      <stop offset=".56" stop-color="#f6faff" stop-opacity=".92"/>
+      <stop offset="1" stop-color="#e1ecff" stop-opacity=".93"/>
+    </linearGradient>
+    <radialGradient id="frost" cx=".55" cy=".61" r=".54" gradientTransform="translate(.13 0) scale(.76 1)">
+      <stop stop-color="#a6c7ff" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#bde6ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="indigo" x1=".5" y1=".08" x2=".5" y2=".95">
+      <stop stop-color="#323999"/>
+      <stop offset=".63" stop-color="#394bbb"/>
+      <stop offset="1" stop-color="#7087ee"/>
+    </linearGradient>
+    <linearGradient id="vellum" x1=".5" y1=".05" x2=".47" y2="1">
+      <stop stop-color="#909eea"/>
+      <stop offset=".23" stop-color="#d8e2ff"/>
+      <stop offset=".51" stop-color="#eff3ff" stop-opacity=".985"/>
+      <stop offset="1" stop-color="#e6edff"/>
+    </linearGradient>
+    <linearGradient id="edges" x1="0" y1=".5" x2="1" y2=".5">
+      <stop stop-color="#fff" stop-opacity=".74"/>
+      <stop offset=".25" stop-color="#f0f8ff" stop-opacity="0"/>
+      <stop offset=".9" stop-color="#f7ffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#9ab6ff" stop-opacity=".8"/>
+    </linearGradient>
+    <radialGradient id="gleam" cx=".54" cy=".8" r=".52">
+      <stop stop-color="white" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="thickness" x1=".12" y1=".05" x2=".54" y2="1">
+      <stop stop-color="#768bec"/>
+      <stop offset=".58" stop-color="#c0d7ff"/>
+      <stop offset="1" stop-color="#6a85ed"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".87" y2=".75">
+      <stop stop-color="#3044bb"/>
+      <stop offset="1" stop-color="#365bdf"/>
+    </linearGradient>
+    <filter id="air" x="-55%" y="-60%" width="210%" height="220%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="23"/>
+    </filter>
+    <filter id="soft" x="-55%" y="-100%" width="210%" height="300%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <circle id="head" cx="505" cy="493" r="304"/>
+    <clipPath id="inside"><use href="#head"/></clipPath>
+    <path id="earpiece" d="M228 395 C180 395 146 441 146 493 S180 591 228 591 C258 591 273 549 273 493 S258 395 228 395Z"/>
+    <g id="wave">
+      <rect x="442" y="371" width="60" height="132" rx="30"/>
+      <rect x="541" y="330" width="61" height="214" rx="30.5"/>
+      <rect x="640" y="371" width="58" height="132" rx="29"/>
+    </g>
+    <path id="smile" d="M437 584 Q571 637 705 584 C724 577 733 602 713 614 Q571 690 429 614 C409 602 418 577 437 584Z"/>
+    <clipPath id="exit">
+      <path d="M437 584 Q571 637 705 584 V870 H437Z"/>
+    </clipPath>
+    <rect id="slip" x="450" y="573" width="242" height="264" rx="15"/>
+    <clipPath id="onPaper"><use href="#slip"/></clipPath>
+  </defs>
+  <g id="sorok" transform="rotate(-12 505 493)">
+    <g id="sculpture">
+      <use href="#earpiece" transform="translate(1010 0) scale(-1 1)" fill="url(#ear)"/>
+      <use href="#head" fill="url(#orb)"/>
+      <use href="#head" fill="url(#lavender)"/>
+      <use href="#head" fill="url(#pool)"/>
+      <use href="#head" fill="url(#rim)" mask="url(#sunrise)"/>
+      <use href="#head" fill="url(#bounce)"/>
+      <g clip-path="url(#inside)">
+        <g filter="url(#air)" fill="#1e2d9e">
+          <use href="#earpiece" x="16" y="20" opacity=".56"/>
+          <use href="#slip" x="-10" y="37" opacity=".51"/>
+        </g>
+        <use href="#wave" fill="#3450c8" filter="url(#soft)" opacity=".32" y="12"/>
+        <use href="#wave" fill="#f9ffff" filter="url(#soft)" opacity=".36" y="-7"/>
+        <use href="#smile" fill="#cadfff" filter="url(#soft)" opacity=".93"/>
+      </g>
+      <use href="#earpiece" fill="url(#ear)"/>
+      <use href="#earpiece" fill="url(#earRim)"/>
+      <use href="#wave" fill="url(#milk)"/>
+      <use href="#wave" fill="url(#frost)"/>
+      <use href="#smile" fill="url(#indigo)"/>
+      <g id="transcript" clip-path="url(#exit)">
+        <use href="#slip" x="-8" y="15" fill="url(#thickness)"/>
+        <use href="#slip" fill="url(#vellum)"/>
+        <use href="#slip" fill="url(#gleam)"/>
+        <use href="#slip" fill="url(#edges)"/>
+        <g clip-path="url(#onPaper)">
+          <path d="M421 581 Q571 641 721 581" stroke="#2e389e" stroke-width="26" fill="none" filter="url(#soft)" opacity=".55"/>
+        </g>
+        <g id="print" fill="url(#ink)">
+          <rect x="488" y="671" width="101" height="37" rx="18.5"/>
+          <rect x="488" y="740" width="166" height="37" rx="18.5"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

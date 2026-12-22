@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SOROK</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; user-select: none }
+main {
+  position: fixed;
+  inset: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  --unit: min(1vw, 1.65vh);
+  background:
+    radial-gradient(ellipse 44% 50% at 48% 49%, #fffffff2, transparent),
+    radial-gradient(ellipse 54% 58% at 93% 4%, #ffdec8b5, transparent 94%),
+    radial-gradient(ellipse 54% 62% at 6% 99%, #dee2ff, transparent),
+    radial-gradient(ellipse 47% 52% at 4% 6%, #c6dfff, transparent),
+    radial-gradient(ellipse 50% 63% at 92% 99%, #d7dbff, transparent),
+    #faf9f8;
+}
+img { display: block; width: 100%; pointer-events: none; user-select: none }
+.layer { position: absolute; pointer-events: none }
+.radio { width: calc(51 * var(--unit)); left: calc(-14 * var(--unit)); top: calc(-10 * var(--unit)); --focus: calc(.27 * var(--unit)) }
+.typewriter { width: calc(53 * var(--unit)); right: calc(-12 * var(--unit)); bottom: calc(-9.8 * var(--unit)); --focus: calc(.34 * var(--unit)) }
+.radio img { transform: rotate(-14deg) }
+.typewriter img { transform: rotate(12deg) }
+.radio,.typewriter { filter: blur(var(--focus)); opacity: .87 }
+.amber {
+  width: calc(5.4 * var(--unit)); aspect-ratio: 1;
+  right: 17%; top: 17%; border-radius: 100%;
+  background: radial-gradient(circle at 34% 24%,#fff4bd,#ffca53 38%,#ffa82d 68%,#ffcc82);
+  filter: blur(calc(.17 * var(--unit)));
+}
+.glass {
+  width: calc(9 * var(--unit)); height: calc(24 * var(--unit)); border-radius: 999px;
+  bottom: calc(-10 * var(--unit)); left: 13%;
+  transform: rotate(36deg);
+  background:
+    radial-gradient(ellipse 84% 49% at 65% 19%, #b7f3ff 2%, transparent),
+    linear-gradient(100deg,#d4bbff,#889afa 40%,#596bdf 79%,#8185fa);
+  filter: blur(calc(.72 * var(--unit)));
+}
+.lockup { position: relative; display: flex; align-items: center; gap: calc(1.4 * var(--unit)) }
+.emblem { width: calc(12.8 * var(--unit)) }
+.emblem img { filter: drop-shadow(0 .65vw .8vw #3f57d018) }
+.wordmark { display: block; width: calc(36.5 * var(--unit)); overflow: visible }
+.letter,.counter { transform-box: fill-box; transform-origin: center }
+@media (prefers-reduced-motion: no-preference) {
+  .radio, .typewriter {
+    animation: develop .82s cubic-bezier(.16,.65,.2,1) both, defocus .83s .82s ease-in-out forwards;
+  }
+  .typewriter { animation-delay: .09s, .91s }
+  .glass { animation: appear .86s ease-out both }
+  .radio > div { animation: hover 6.3s -1.8s ease-in-out infinite alternate }
+  .typewriter > div { animation: hover 7.6s -5.1s ease-in-out infinite alternate-reverse }
+  .amber { animation: appear .8s both, hover 5.4s -.6s ease-in-out infinite alternate }
+  .emblem { animation: settle .98s .29s cubic-bezier(.2,.7,.23,1) both }
+  .emblem img { animation: breathe 3.8s 1.27s ease-in-out infinite alternate }
+  .letter { animation: rise .82s cubic-bezier(.19,.73,.24,1) both; animation-delay: var(--start) }
+  #S { --start: .57s; --from: translate(-20%,64%) rotate(-23deg) scale(.88); --over: translateY(-6%) rotate(3deg) }
+  #O-left { --start: .635s }
+  #R { --start: .7s; --from: translateY(78%) rotate(7deg); --over: translateY(-8%) rotate(-1deg) }
+  #O-right { --start: .765s }
+  #K { --start: .83s; --from: translate(46%,47%) rotate(16deg) scale(.88); --over: translate(-2%,-4%) rotate(-2deg) }
+  #O-left,#O-right { --from: translateY(65%) scale(.94,.58); --over: translateY(-9%) scale(.96,1.085) }
+  .counter { animation: tilt .73s calc(var(--start) + .2s) both }
+}
+@keyframes develop {
+  from { transform: translateY(12%) scale(.93); opacity: 0; filter: blur(calc(1.2 * var(--unit))) }
+  to { transform: none; opacity: .87; filter: blur(calc(.14 * var(--unit))) }
+}
+@keyframes defocus {
+  0% { filter: blur(calc(.14 * var(--unit))) }
+  100% { filter: blur(var(--focus)) }
+}
+@keyframes appear { from { opacity: 0 } to { opacity: 1 } }
+@keyframes hover {
+  from { transform: translate(-1%, -2%) rotate(-2deg) }
+  to { transform: translate(1%, 3%) rotate(2deg) }
+}
+@keyframes settle {
+  0% { opacity: 0; filter: blur(10px); transform: translateY(19%) scale(.76) rotate(17deg) }
+  53% { opacity: 1; filter: blur(0); transform: translateY(-4%) scale(1.04) rotate(-5deg) }
+  100% { transform: none }
+}
+@keyframes breathe { to { transform: translateY(-2.8%) rotate(2.25deg) } }
+@keyframes rise {
+  0% { opacity: 0; transform: var(--from); filter: blur(5px) }
+  45% { opacity: 1; transform: var(--over); filter: none }
+  72% { transform: translateY(1.8%) }
+  100% { transform: none }
+}
+@keyframes tilt {
+  0% { transform: rotate(27deg) }
+  58% { transform: rotate(-5deg) }
+  100% { transform: none }
+}
+</style>
+</head>
+<body>
+<main aria-label="소록">
+  <div class="layer radio"><div><img src="SOROK-Radio-Blue.png" alt=""></div></div>
+  <div class="layer amber"></div>
+  <div class="layer typewriter"><div><img src="SOROK-Typewriter-Blue.png" alt=""></div></div>
+  <div class="layer glass"></div>
+  <div class="lockup">
+    <div class="emblem"><img src="SOROK-Robot-v14-icon.svg" alt=""></div>
+    <svg class="wordmark" xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 495 106" role="img" aria-label="SOROK" fill="#16182B" fill-rule="evenodd">
+    <g>
+      <g id="S" class="letter">
+        <path d="M84 2 V13 Q84 25 72 25 H35 C29.6 25 26.5 27.7 26.5 32.25 S29.6 39.5 35 39.5 H51.5 C72.5 39.5 85 51 85 70.5 S72 102 50.5 102 H2 V91 Q2 79 14 79 H50 C55.5 79 58.5 76.2 58.5 71.5 S55.5 64 50 64 H33.5 C12.5 64 0 52.5 0 33.5 S13 2 34.5 2Z"/>
+      </g>
+    </g>
+    <g transform="translate(92 0)">
+      <g id="O-left" class="letter">
+        <mask id="O-left-window" maskUnits="userSpaceOnUse" x="-1" y="-1" width="102" height="106">
+          <rect x="-1" y="-1" width="102" height="106" fill="white"/>
+          <path class="counter" fill="black" d="M43.971 23.634 C30.276 26.544 24.906 36.631 28.077 51.548 L30.156 61.33 C33.327 76.246 42.335 83.277 56.029 80.366 C69.724 77.456 75.094 67.369 71.923 52.452 L69.844 42.67 C66.673 27.754 57.665 20.723 43.971 23.634Z"/>
+        </mask>
+        <path mask="url(#O-left-window)" d="M50 .5 C81 .5 100 19 100 49 V55 C100 85 81 103.5 50 103.5 S0 85 0 55 V49 C0 19 19 .5 50 .5Z"/>
+      </g>
+    </g>
+    <g transform="translate(202.5 0)">
+      <g id="R" class="letter">
+        <path d="M0 102 V15 Q0 2 13 2 H48 C72 2 86 15 86 37.5 C86 54.3 77.8 65.4 63.6 70 L89 102 H66 Q57.5 102 52 95 L27 63 V102Z
+    M27 25 V51 H46.5 C55 51 59.5 46.4 59.5 38 S55 25 46.5 25Z"/>
+      </g>
+    </g>
+    <g transform="translate(295.5 0)">
+      <g id="O-right" class="letter">
+        <mask id="O-right-window" maskUnits="userSpaceOnUse" x="-1" y="-1" width="102" height="106">
+          <rect x="-1" y="-1" width="102" height="106" fill="white"/>
+          <path class="counter" fill="black" d="M43.971 23.634 C30.276 26.544 24.906 36.631 28.077 51.548 L30.156 61.33 C33.327 76.246 42.335 83.277 56.029 80.366 C69.724 77.456 75.094 67.369 71.923 52.452 L69.844 42.67 C66.673 27.754 57.665 20.723 43.971 23.634Z"/>
+        </mask>
+        <path mask="url(#O-right-window)" d="M50 .5 C81 .5 100 19 100 49 V55 C100 85 81 103.5 50 103.5 S0 85 0 55 V49 C0 19 19 .5 50 .5Z"/>
+      </g>
+    </g>
+    <g transform="translate(406 0)">
+      <g id="K" class="letter">
+        <path d="M0 102 V14 Q0 2 12 2 H27 V42 L52 9.5 Q57.8 2 66.6 2 H86 L48 50.5 87 102 H64 Q55.3 102 49.8 94.5 L27 62.5 V90 Q27 102 15 102Z"/>
+      </g>
+    </g>
+</svg>
+  </div>
+</main>
+</body>
+</html>
