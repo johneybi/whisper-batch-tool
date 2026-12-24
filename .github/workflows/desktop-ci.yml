@@ -7,6 +7,7 @@ on:
 
 jobs:
   desktop:
+    name: Electron desktop on Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
