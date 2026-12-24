@@ -8,7 +8,7 @@
 
 ![SOROK 파일 전사 화면의 프리셋, 모델, 출력 포맷, 파일 대기열과 결과 미리보기](docs/images/file-workspace.png)
 
-*공개 소스의 격리된 Electron UI 검수 화면 — 빈 파일 작업을 기준으로 전사 설정과 결과 영역의 관계를 볼 수 있습니다. 네이티브 엔진·FFmpeg가 없는 UI 검수 환경입니다.*
+*공개 렌더러에서 합성 파일 2건으로 작업 대기열과 TXT·SRT 결과 미리보기를 재현한 화면입니다. 파일, 결과 텍스트, 엔진·장치 상태는 UI 검수용 합성 데이터입니다.*
 
 ## 제품 설계와 구현
 
@@ -39,7 +39,7 @@ Windows x64에서 Node.js 22.12+, Rust 도구체인, Visual Studio C++ 빌드 �
 
 초기 설치는 네이티브 라이브러리와 모델을 다운로드하고 빌드합니다. 이후 `run_electron.bat`를 실행합니다.
 
-[설치 안내](docs/CORE_INSTALL.md) · [개인화 API](docs/PERSONALIZATION.md) · [배포 방식](docs/DISTRIBUTION.md) · [주 사용 워크트리](docs/PRIMARY_WORKTREE.md)
+[설치 안내](docs/CORE_INSTALL.md) · [개인화 API](docs/PERSONALIZATION.md) · [배포 방식](docs/DISTRIBUTION.md)
 
 ## 저장소 구조
 
@@ -54,10 +54,10 @@ Windows x64에서 Node.js 22.12+, Rust 도구체인, Visual Studio C++ 빌드 �
 | `services/websub-ingress/` | 선택형 콜백 전용 HTTPS 수신 구성 |
 | `services/transcript-mcp/` | 선택형 전사 조회 MCP |
 
-기본 설치와 패키지는 개인화 모듈, 사용자 데이터 및 자격 증명을 포함하지 않습니다. 이전 배치 도구는 저장소 이력에서 확인할 수 있습니다.
+기본 설치와 패키지는 개인화 모듈, 사용자 데이터 및 자격 증명을 포함하지 않습니다. 이전 배치 도구의 설치 파일은 [이전 버전 릴리스](https://github.com/johneybi/whisper-batch-tool/releases)에서 확인할 수 있습니다.
 
 ## 검증과 현재 배포
 
-보안·IPC 테스트 149개, UI 테스트 30개와 데스크톱 렌더러 빌드, 격리 UI 스모크가 통과했습니다. [Core 일반화 PR #12](https://github.com/johneybi/whisper-batch-tool/pull/12) 및 [검증 CI](https://github.com/johneybi/whisper-batch-tool/actions/runs/51485147258)에서 검증 범위를 확인할 수 있습니다.
+보안·IPC 테스트 149개, UI 테스트 30개와 데스크톱 렌더러 빌드, 격리 UI 스모크가 통과했습니다. [Core 일반화 PR #12](https://github.com/johneybi/whisper-batch-tool/pull/12) 및 [데스크톱 CI](https://github.com/johneybi/whisper-batch-tool/actions/workflows/desktop-ci.yml)에서 검증 범위를 확인할 수 있습니다.
 
 Windows 소스 기반 설치와 모듈별 별도 배포를 지원합니다. Electron 설치 프로그램 구축과 외부 실방송 조건별 추가 검증은 후속 작업입니다.
