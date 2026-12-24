@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "apiVersion": 1,
+  "id": "my-personalization",
+  "displayName": "나만의 전사 노트",
+  "description": "완료된 공개 방송의 전사문을 내 모듈 폴더에 노트로 저장합니다.",
+  "entrypoint": {
+    "type": "node",
+    "path": "index.cjs"
+  },
+  "arguments": [],
+  "permissions": ["transcripts.public.read"],
+  "stateDirectory": ".state",
+  "requiredFiles": ["client.cjs"],
+  "guide": "README.md"
+}

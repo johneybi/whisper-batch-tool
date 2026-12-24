@@ -1,0 +1,27 @@
+[package]
+name = "transcription-engine"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+native-common = { path = "../native-common" }
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+hound = "3.5"
+hmac = "0.12"
+libloading = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "cuda", "api-28"] }
+quick-xml = "0.38"
+regex = "1"
+rusqlite = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO"] }

@@ -1,45 +1,11 @@
-# Distribution Strategy
+# 배포
 
-## Official Product Target
+기본 Windows 소스 패키지는 명시적인 코어 소스 목록으로 생성합니다.
 
-The official desktop product target is the Electron/React app under `desktop/`.
+```powershell
+.\scripts\package-core-windows.ps1
+```
 
-The Python transcription core remains shared:
+`release/whisper-batch-tool-core-windows-source.zip`을 압축 해제하고 `run_electron.bat -Install`로 설치합니다. 기본 ZIP에는 사용자의 개인화 모듈, 운영 데이터, 모델 캐시, 비밀 값이 포함되지 않습니다. 개인화는 자체 ZIP을 사용하여 앱의 모듈 폴더에 추가합니다.
 
-- `transcriber_core.py` owns Whisper execution, ffmpeg preparation, and output writers.
-- `desktop/python/worker.py` is the Electron-facing worker process.
-- `whisper_gui.py` is a legacy Tk GUI retained for historical PyInstaller releases.
-
-## Repository Policy
-
-Use the existing GitHub repository.
-
-- Keep issue history, release history, docs, and the shared Python core in one place.
-- Treat `main` as the Electron product line.
-- Keep legacy PyInstaller files available, but label them explicitly as legacy.
-- Do not create new official GitHub Releases from the legacy workflow unless the release is intentionally marked as legacy.
-
-## Release Policy
-
-Until Electron packaging is complete, GitHub Release artifacts should not be generated from the old PyInstaller workflow by tag push.
-
-The legacy workflow is manual-only and names artifacts as legacy. This prevents an old Tk build from being confused with the current Electron app.
-
-## CI Policy
-
-The default CI path should validate the Electron product target:
-
-- Python unit tests
-- Electron worker self-test
-- Electron renderer build
-- Electron smoke render
-
-## Next Packaging Decisions
-
-The next release-quality decision is how the Electron app will carry Python and model dependencies:
-
-1. Bundle a managed Python runtime with the Electron app.
-2. Install a private runtime on first launch.
-3. Require a user-selected external Python runtime for developer builds only.
-
-For end-user distribution, option 1 or 2 is required. Option 3 is acceptable only for development.
+현재 Electron 단일 설치 프로그램은 개발 중입니다. 기존 릴리스 이력의 PyInstaller 배치 도구와 현재 Windows 소스 배포본의 구성을 구분합니다.

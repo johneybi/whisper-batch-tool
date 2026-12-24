@@ -1,9 +1,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { validateLiveRunPayload } = require("./liveService.cjs");
+const { createUpcomingLiveProbe, youtubeVideoId } = require("./upcomingLiveProbe.cjs");
 
 function generateScheduleId() {
   return "sched_" + Date.now().toString(36) + "_" + Math.random().toString(36).substring(2, 7);
+}
+
+function sameSource(first, second) {
+  if (first === second) return true;
+  const videoId = youtubeVideoId(first);
+  return videoId !== null && videoId === youtubeVideoId(second);
 }
 
 function validateSchedulePayload(value) {
@@ -14,7 +21,8 @@ function validateSchedulePayload(value) {
     source_url: value.source_url,
     title: value.title,
     chunk_seconds: value.chunk_seconds,
-    start_from_beginning: value.start_from_beginning
+    start_from_beginning: value.start_from_beginning,
+    ...(value.asr_backend !== undefined ? { asr_backend: value.asr_backend } : {})
   });
 
   const type = value.type === "upcoming" ? "upcoming" : "time";
@@ -46,15 +54,23 @@ function validateSchedulePayload(value) {
 
 function createSchedulerManager({
   liveService,
+  startRun = (payload) => liveService.createRun(payload),
   storagePath,
   fsImpl = fs,
   checkIntervalMs = 5000,
+  probeUpcoming = createUpcomingLiveProbe(),
+  probeIntervalMs = 15000,
   powerSaveBlockerImpl = null,
   onLog = () => undefined
 } = {}) {
   let timer = null;
   let powerSaveBlockerId = null;
   let inFlight = false;
+  let submitting = false;
+  let activeProbe = null;
+  let stopped = false;
+  let generation = 0;
+  const nextProbeAt = new Map();
 
   function defaultStoragePath() {
     const projectRoot = liveService?.readiness?.()?.projectRoot;
@@ -89,6 +105,7 @@ function createSchedulerManager({
       fsImpl.writeFileSync(resolvedStoragePath, JSON.stringify(schedules, null, 2), "utf8");
     } catch (err) {
       onLog("Failed to save schedules: " + err.message);
+      throw err;
     }
   }
 
@@ -118,8 +135,42 @@ function createSchedulerManager({
     return loadSchedules();
   }
 
+  function findUnchangedSchedule(schedules, expected) {
+    return schedules.find((item) => item.id === expected.id && item.status === expected.status
+      && item.live_run_id === expected.live_run_id);
+  }
+
+  function updateSchedule(expected, changes) {
+    // Async probes must not commit their old list over user edits.
+    const schedules = loadSchedules();
+    const current = findUnchangedSchedule(schedules, expected);
+    if (!current) return null;
+    Object.assign(current, changes);
+    saveSchedules(schedules);
+    updatePowerSaveBlocker(schedules);
+    return current;
+  }
+
+  async function stopRunQuietly(runId) {
+    try {
+      await liveService.stopRun(runId);
+      return true;
+    } catch (error) {
+      onLog(`예약 실행 중지 실패 (${runId}): ${error.message}`);
+      return false;
+    }
+  }
+
   function createSchedule(payload) {
     const validated = validateSchedulePayload(payload);
+    const schedules = loadSchedules();
+    if (validated.type === "upcoming") {
+      const existing = schedules.find((item) => item.type === "upcoming"
+        && (item.status === "pending" || item.status === "running")
+        && sameSource(item.source_url, validated.source_url));
+      if (existing) return existing;
+    }
+
     const schedule = {
       id: generateScheduleId(),
       ...validated,
@@ -131,11 +182,15 @@ function createSchedulerManager({
       error_message: null
     };
 
-    const schedules = loadSchedules();
     schedules.unshift(schedule);
     saveSchedules(schedules);
     onLog(`예약 등록 완료: ${schedule.title || schedule.source_url} (${schedule.type === "time" ? schedule.scheduled_at : "방송 시작 감지"})`);
     return schedule;
+  }
+
+  function cancelProbe(scheduleId) {
+    nextProbeAt.delete(scheduleId);
+    if (activeProbe?.scheduleId === scheduleId) activeProbe.controller.abort();
   }
 
   function cancelSchedule(scheduleId) {
@@ -144,13 +199,13 @@ function createSchedulerManager({
     if (!target) {
       throw new Error("Schedule not found: " + scheduleId);
     }
-    if (target.status === "running" && target.live_run_id) {
-      liveService.stopRun(target.live_run_id).catch(() => undefined);
-    }
+    const runToStop = target.status === "running" ? target.live_run_id : null;
     target.status = "cancelled";
     target.ended_at = new Date().toISOString();
     saveSchedules(schedules);
+    cancelProbe(scheduleId);
     updatePowerSaveBlocker(schedules);
+    if (runToStop) void stopRunQuietly(runToStop);
     onLog(`예약 취소됨: ${target.title || target.source_url}`);
     return target;
   }
@@ -158,60 +213,126 @@ function createSchedulerManager({
   function deleteSchedule(scheduleId) {
     let schedules = loadSchedules();
     const target = schedules.find((s) => s.id === scheduleId);
-    if (target && target.status === "running" && target.live_run_id) {
-      liveService.stopRun(target.live_run_id).catch(() => undefined);
-    }
+    const runToStop = target?.status === "running" ? target.live_run_id : null;
     schedules = schedules.filter((s) => s.id !== scheduleId);
     saveSchedules(schedules);
+    cancelProbe(scheduleId);
     updatePowerSaveBlocker(schedules);
+    if (runToStop) void stopRunQuietly(runToStop);
     return true;
   }
 
-  async function tick() {
-    if (inFlight) return;
+  function isCurrent(tickGeneration) {
+    return !stopped && tickGeneration === generation;
+  }
+
+  async function submitPending(schedule, tickGeneration, videoId) {
+    if (submitting || !isCurrent(tickGeneration)) return;
+    const schedules = loadSchedules();
+    if (!findUnchangedSchedule(schedules, schedule)) return;
+
+    // A /live link can move to another video between detection and submission.
+    const sourceUrl = videoId && youtubeVideoId(schedule.source_url) !== videoId
+      ? `https://www.youtube.com/watch?v=${videoId}` : schedule.source_url;
+    const duplicate = schedules.some((item) => item.status === "running"
+      && (schedule.type === "upcoming" || item.type === "upcoming")
+      && sameSource(item.live_source_url || item.source_url, sourceUrl));
+    if (duplicate) {
+      updateSchedule(schedule, {
+        status: "cancelled",
+        ended_at: new Date().toISOString(),
+        error_message: "같은 방송의 예약 전사가 이미 실행 중입니다."
+      });
+      return;
+    }
+
+    submitting = true;
+    try {
+      const run = await startRun({
+        source_url: sourceUrl,
+        title: schedule.title,
+        chunk_seconds: schedule.chunk_seconds,
+        start_from_beginning: schedule.start_from_beginning,
+        ...(schedule.asr_backend !== undefined ? { asr_backend: schedule.asr_backend } : {})
+      });
+      if (typeof run?.id !== "string" || !run.id) throw new Error("전사 실행 ID를 받지 못했습니다.");
+      let updated;
+      try {
+        if (isCurrent(tickGeneration)) {
+          updated = updateSchedule(schedule, {
+            status: "running",
+            live_run_id: run.id,
+            started_at: new Date().toISOString(),
+            ...(sourceUrl !== schedule.source_url ? { live_source_url: sourceUrl } : {})
+          });
+        }
+      } catch (error) {
+        await stopRunQuietly(run.id);
+        throw error;
+      }
+      if (!updated) {
+        // Cancellation/deletion may occur after the start request was sent.
+        await stopRunQuietly(run.id);
+        return;
+      }
+      onLog(`예약 전사 시작됨: ${schedule.title || schedule.source_url} (run_id: ${run.id})`);
+    } catch (error) {
+      onLog(`예약 전사 시작 시도 중 대기/오류: ${error.message}`);
+    } finally {
+      submitting = false;
+    }
+  }
+
+  async function checkUpcoming(tickGeneration) {
+    if (activeProbe || !isCurrent(tickGeneration)) return;
+    const [schedule] = loadSchedules()
+      .filter((item) => item.status === "pending" && item.type === "upcoming")
+      .sort((a, b) => (nextProbeAt.get(a.id) ?? 0) - (nextProbeAt.get(b.id) ?? 0));
+    if (!schedule || (nextProbeAt.get(schedule.id) ?? 0) > Date.now()) return;
+
+    const controller = new AbortController();
+    activeProbe = { scheduleId: schedule.id, controller };
+    try {
+      const videoId = await probeUpcoming(schedule.source_url, { signal: controller.signal });
+      if (videoId && !controller.signal.aborted) await submitPending(schedule, tickGeneration, videoId);
+    } catch (error) {
+      if (!controller.signal.aborted) onLog(`예약 방송 상태 확인 실패, 다시 확인합니다: ${error.message}`);
+    } finally {
+      if (!controller.signal.aborted && isCurrent(tickGeneration)
+        && findUnchangedSchedule(loadSchedules(), schedule)) {
+        nextProbeAt.set(schedule.id, Date.now() + probeIntervalMs);
+      } else {
+        nextProbeAt.delete(schedule.id);
+      }
+      activeProbe = null;
+    }
+  }
+
+  async function checkScheduledRuns(tickGeneration) {
+    if (inFlight || stopped) return;
     inFlight = true;
     try {
-      const schedules = loadSchedules();
-      let changed = false;
       const now = new Date();
-
+      const schedules = loadSchedules().filter((item) => item.status === "running"
+        || (item.status === "pending" && item.type === "time"));
       let liveRuns = [];
-      try {
-        liveRuns = await liveService.listRuns();
-      } catch {
-        // live engine not ready yet or offline
+      // listRuns can initialize the engine. Check it only when tracking an accepted run.
+      if (schedules.some((item) => item.status === "running" && item.live_run_id)) {
+        try {
+          const runs = await liveService.listRuns();
+          if (Array.isArray(runs)) liveRuns = runs;
+        } catch {
+          // The live engine is temporarily unavailable.
+        }
       }
 
-      for (const schedule of schedules) {
-        if (schedule.status === "pending") {
-          let shouldStart = false;
-          if (schedule.type === "time") {
-            const scheduledTime = new Date(schedule.scheduled_at);
-            if (!Number.isNaN(scheduledTime.getTime()) && now >= scheduledTime) {
-              shouldStart = true;
-            }
-          } else if (schedule.type === "upcoming") {
-            // For upcoming streams, we start the live session; the engine will probe and wait for stream
-            shouldStart = true;
-          }
-
-          if (shouldStart) {
-            try {
-              const run = await liveService.createRun({
-                source_url: schedule.source_url,
-                title: schedule.title,
-                chunk_seconds: schedule.chunk_seconds,
-                start_from_beginning: schedule.start_from_beginning
-              });
-              schedule.status = "running";
-              schedule.live_run_id = run.id;
-              schedule.started_at = new Date().toISOString();
-              changed = true;
-              onLog(`예약 전사 시작됨: ${schedule.title || schedule.source_url} (run_id: ${run.id})`);
-            } catch (err) {
-              // If live engine has another run active or fails
-              onLog(`예약 전사 시작 시도 중 대기/오류: ${err.message}`);
-            }
+      for (const original of schedules) {
+        if (!isCurrent(tickGeneration)) return;
+        const schedule = findUnchangedSchedule(loadSchedules(), original);
+        if (!schedule) continue;
+        if (schedule.status === "pending" && schedule.type === "time") {
+          if (schedule.scheduled_at && now >= new Date(schedule.scheduled_at)) {
+            await submitPending(schedule, tickGeneration);
           }
         } else if (schedule.status === "running") {
           const startedAt = schedule.started_at ? new Date(schedule.started_at) : null;
@@ -222,12 +343,16 @@ function createSchedulerManager({
             const elapsedMinutes = (now.getTime() - startedAt.getTime()) / (60 * 1000);
             if (elapsedMinutes >= maxMinutes) {
               if (schedule.live_run_id) {
-                await liveService.stopRun(schedule.live_run_id).catch(() => undefined);
+                if (!await stopRunQuietly(schedule.live_run_id)) continue;
               }
-              schedule.status = "completed";
-              schedule.ended_at = new Date().toISOString();
-              changed = true;
-              onLog(`최대 녹화 시간(${maxMinutes}분) 도달로 예약 전사 종료: ${schedule.title || schedule.source_url}`);
+              if (!isCurrent(tickGeneration)) return;
+              const updated = updateSchedule(schedule, {
+                status: "completed",
+                ended_at: new Date().toISOString()
+              });
+              if (updated) {
+                onLog(`최대 녹화 시간(${maxMinutes}분) 도달로 예약 전사 종료: ${schedule.title || schedule.source_url}`);
+              }
               continue;
             }
           }
@@ -237,24 +362,22 @@ function createSchedulerManager({
             const liveRun = liveRuns.find((r) => r.id === schedule.live_run_id);
             if (liveRun) {
               if (liveRun.status === "completed" || liveRun.status === "stopped") {
-                schedule.status = "completed";
-                schedule.ended_at = new Date().toISOString();
-                changed = true;
+                updateSchedule(schedule, {
+                  status: "completed",
+                  ended_at: new Date().toISOString()
+                });
               } else if (liveRun.status === "failed") {
-                schedule.status = "failed";
-                schedule.ended_at = new Date().toISOString();
-                schedule.error_message = liveRun.message || "전사 작업 실패";
-                changed = true;
+                updateSchedule(schedule, {
+                  status: "failed",
+                  ended_at: new Date().toISOString(),
+                  error_message: liveRun.message || "전사 작업 실패"
+                });
               }
             }
           }
         }
       }
 
-      if (changed) {
-        saveSchedules(schedules);
-        updatePowerSaveBlocker(schedules);
-      }
     } catch (err) {
       onLog("Scheduler tick error: " + err.message);
     } finally {
@@ -262,13 +385,24 @@ function createSchedulerManager({
     }
   }
 
+  async function tick() {
+    const tickGeneration = generation;
+    await Promise.all([checkScheduledRuns(tickGeneration), checkUpcoming(tickGeneration)]);
+  }
+
   function start() {
     if (timer) return;
+    stopped = false;
+    generation += 1;
     timer = setInterval(tick, checkIntervalMs);
     tick();
   }
 
   function stop() {
+    stopped = true;
+    generation += 1;
+    activeProbe?.controller.abort();
+    nextProbeAt.clear();
     if (timer) {
       clearInterval(timer);
       timer = null;

@@ -1,36 +1,39 @@
-# Byte-compiled / optimized
-__pycache__/
-*.py[cod]
-
-# Virtual environment
-venv/
-.release-venv/
+# Local data and credentials
+.env
+.env.*
+!.env.example
+.state/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.dpapi
+services/live-engine/data/
+services/personalizations/*
+!services/personalizations/README.md
+services/extensions/*
+services/live-summary/
+# Dependencies, generated builds and local toolchains
 node_modules/
-desktop/node_modules/
-
-# Build artifacts
+target/
 build/
 dist/
 release/
-desktop/dist/
+.native-build/
 .tmp-smoke/
-logs/
-*.spec.bak
-
-# Audio/Video files (사용자 파일은 업로드하지 않음)
-*.mkv
+services/native-engine/runtime/
+# Local media and outputs
 *.wav
+*.mkv
 *.mp3
 *.mp4
 *.avi
-
-# Transcription output
-*.txt
-!README.md
-!requirements.txt
-
-# OS files
+__pycache__/
+*.py[cod]
 Thumbs.db
 .DS_Store
-services/live-engine/.venv/
-services/live-engine/data/
+
+venv/
+.venv/
+.release-venv/
+desktop/python/__pycache__/

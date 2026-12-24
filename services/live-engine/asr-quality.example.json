@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "enabled": false,
+  "terms": [],
+  "names": [],
+  "retain_audio": false,
+  "recheck_enabled": false,
+  "audio_seconds": 300,
+  "audio_max_bytes": 67108864
+}
