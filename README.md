@@ -1,6 +1,24 @@
-# 로컬 전사 데스크톱
+# SOROK
 
-이 저장소는 오디오·비디오 파일과 실시간 입력을 수집하고 로컬에서 전사하는 Windows 데스크톱 제품으로 발전했습니다. 기존 저장소 식별자는 유지합니다.
+**Local-first transcription workspace for Windows**
+
+오디오·비디오 파일, YouTube 공개 방송과 Windows 앱 오디오를 수집해 로컬에서 전사합니다. 전사 설정과 작업 대기열, 실시간 세션과 결과 활용을 하나의 데스크톱 제품으로 구성했습니다.
+
+[설치 안내](docs/CORE_INSTALL.md) · [개인화 API](docs/PERSONALIZATION.md) · [코어 배포 범위](docs/DISTRIBUTION.md)
+
+![SOROK 파일 전사 화면의 프리셋, 모델, 출력 포맷, 파일 대기열과 결과 미리보기](docs/images/file-workspace.png)
+
+*공개 소스의 격리된 Electron UI 검수 화면 — 빈 파일 작업을 기준으로 전사 설정과 결과 영역의 관계를 볼 수 있습니다. 네이티브 엔진·FFmpeg가 없는 UI 검수 환경입니다.*
+
+## 제품 설계와 구현
+
+- **작업 흐름** — 파일 일괄 전사와 실시간 전사의 입력 조건을 구분하고 작업 대기열·예약·세션 상태를 전달합니다.
+- **로컬 실행 구조** — Electron·React UI와 Rust 전사 엔진, WASAPI 앱 오디오 캡처를 연결했습니다.
+- **개인화 경계** — 명시적인 권한 승인을 거친 사용자 모듈을 통해 전사 결과를 각자의 워크플로에 활용할 수 있게 구성했습니다.
+
+![SOROK 채널 자동 전사 화면. 합성 채널 등록과 방송 예정 및 전사 중 상태](docs/images/channel-automation.png)
+
+*채널 자동 전사 UI 검수 — 합성 채널과 방송 fixture를 사용한 화면입니다. 실제 방송 전사 결과나 자격 증명은 포함하지 않습니다.*
 
 ## 주요 기능
 
@@ -38,6 +56,8 @@ Windows x64에서 Node.js 22.12+, Rust 도구체인, Visual Studio C++ 빌드 �
 
 기본 설치와 패키지는 개인화 모듈, 사용자 데이터 및 자격 증명을 포함하지 않습니다. 이전 배치 도구는 저장소 이력에서 확인할 수 있습니다.
 
-## 현재 배포
+## 검증과 현재 배포
+
+보안·IPC 테스트 149개, UI 테스트 30개와 데스크톱 렌더러 빌드, 격리 UI 스모크가 통과했습니다. [Core 일반화 PR #12](https://github.com/johneybi/whisper-batch-tool/pull/12) 및 [검증 CI](https://github.com/johneybi/whisper-batch-tool/actions/runs/51485147258)에서 검증 범위를 확인할 수 있습니다.
 
 Windows 소스 기반 설치와 모듈별 별도 배포를 지원합니다. Electron 설치 프로그램 구축과 외부 실방송 조건별 추가 검증은 후속 작업입니다.
