@@ -89,4 +89,7 @@ cargo test --locked --manifest-path services/native-youtube/Cargo.toml
 - 저장소 이름(`whisper-batch-tool`)은 초기 Python 배치 도구 시절 이름 그대로입니다. 예전 버전 설치 파일은 [Releases](https://github.com/johneybi/whisper-batch-tool/releases)에 남아 있습니다.
 - 위 스크린샷에 들어간 파일, 채널, 전사문은 예시 데이터입니다.
 - 현재는 Windows 소스 기반 설치를 지원하며, 단일 Electron 설치 프로그램은 개발 중입니다.
-- 별도 오픈소스 라이선스는 아직 지정하지 않았습니다.
+
+## 라이선스
+
+이 프로젝트는 [GNU AGPL-3.0](LICENSE) 라이선스를 따릅니다. 포함된 Pretendard 폰트([OFL-1.1](desktop/public/Pretendard-LICENSE))와 설치 시 별도로 준비하는 FFmpeg·추론 모델은 각자의 라이선스를 따릅니다.
